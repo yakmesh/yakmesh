@@ -86,10 +86,36 @@ function applyPendingUpdate() {
     }
   }
 
+  // Dependency migration: node_modules rides through untouched, so a lockfile
+  // change means the new tree needs modules the old env lacks (observed:
+  // @noble/ciphers@^2 missing after a 3.5.12→3.5.15 swap). Snapshot the old
+  // lockfile hash; install post-swap only when it changed.
+  const lockPath = join(ROOT, 'package-lock.json');
+  const lockBefore = existsSync(lockPath)
+    ? createHash('sha256').update(readFileSync(lockPath)).digest('hex') : null;
+
   const { overlaid, quarantined, rollbackDir } = applyUpgradePackage(
     zipEntries(pkg),
     { root: ROOT, dataDir: DATA, log: (m) => console.log(`[yakmesh-run] ${m}`) });
   console.log(`[yakmesh-run] update applied: ${overlaid} files${quarantined ? `, ${quarantined} leftover(s) quarantined` : ''}, sha256 ${sha.slice(0, 16)}…, rollback → ${rollbackDir ? relative(ROOT, rollbackDir) : 'none'}`);
+
+  const lockAfter = existsSync(lockPath)
+    ? createHash('sha256').update(readFileSync(lockPath)).digest('hex') : null;
+  if (lockBefore !== lockAfter) {
+    console.log('[yakmesh-run] package-lock changed — running npm install --omit=dev');
+    try {
+      const out = execSync('npm install --omit=dev --no-audit --no-fund --loglevel=error',
+        { cwd: ROOT, timeout: 300000, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+      if (out.trim()) console.log(out.trim().split('\n').slice(-5).join('\n'));
+      console.log('[yakmesh-run] dependencies migrated');
+    } catch (err) {
+      // Honest degradation: warn loudly and let the child boot — missing deps
+      // crash noisily and boot-grace rollback still applies. Offline nodes:
+      // run `npm install --omit=dev` manually once back online.
+      console.error(`[yakmesh-run] npm install failed (${err.message}) — ` +
+        'run `npm install --omit=dev` manually if the new code misses modules');
+    }
+  }
   return { rollbackDir };
 }
 
@@ -158,6 +184,7 @@ let bridgeChild = null;
 let bridgeRestarts = 0;
 let bridgeBin;           // undefined = unresolved, null = none found
 let bridgeWarned = false;
+let bridgeSpawnWarned = false;
 
 function resolveBridgeBin() {
   if (process.env.YAKOS_PQ_BRIDGE_BIN) return process.env.YAKOS_PQ_BRIDGE_BIN;
@@ -189,6 +216,16 @@ function spawnBridge() {
   console.log(`[yakmesh-run] pq-bridge spawned (pid ${child.pid}) — ${bridgeBin}`);
   child.stdout?.on('data', (c) => tee(process.stdout, c));
   child.stderr?.on('data', (c) => tee(process.stderr, c));
+  // 'error' MUST be handled — a failed spawn (EACCES/ENOENT/ENOEXEC) emits
+  // it with no 'exit', and an unhandled 'error' event kills the supervisor.
+  child.on('error', (err) => {
+    if (bridgeChild === child) bridgeChild = null;
+    if (!bridgeSpawnWarned) {
+      bridgeSpawnWarned = true;
+      console.log(`[yakmesh-run] pq-bridge spawn failed: ${err.message} — ` +
+        `check exec bit on ${bridgeBin} (retries continue quietly)`);
+    }
+  });
   child.on('exit', (code) => {
     if (bridgeChild === child) bridgeChild = null;
     const delay = Math.min(60000, 2000 * 2 ** bridgeRestarts++);
@@ -216,6 +253,9 @@ async function ensureBridge() {
     }
     return;
   }
+  // Self-heal lost exec bits — file copies, archives, and ro-baselining can
+  // strip +x; the supervisor owns this binary's spawn so fix it ourselves.
+  try { chmodSync(bridgeBin, 0o755); } catch { }
   spawnBridge();
 }
 
@@ -261,6 +301,11 @@ function spawnProver(port) {
   console.log(`[yakmesh-run] npu-prover spawned (pid ${child.pid}${port ? `, port ${port}` : ''})`);
   child.stdout?.on('data', (c) => tee(process.stdout, c));
   child.stderr?.on('data', (c) => tee(process.stderr, c));
+  child.on('error', (err) => {
+    if (proverChild === child) proverChild = null;
+    console.log(`[yakmesh-run] npu-prover spawn failed: ${err.message}`);
+    setTimeout(ensureProver, 30000);
+  });
   child.on('exit', (code) => {
     if (proverChild === child) proverChild = null;
     setTimeout(ensureProver, 10000);
@@ -339,6 +384,14 @@ function run() {
     nodeChild = child;
     child.stdout?.on('data', (c) => tee(process.stdout, c));
     child.stderr?.on('data', (c) => tee(process.stderr, c));
+    // 'error' (spawn failure) arrives with no 'exit' — resolve as a failed
+    // run so the supervisor loop treats it like an instant child exit
+    // (grace-window rollback still applies post-swap).
+    child.on('error', (err) => {
+      if (nodeChild === child) nodeChild = null;
+      console.error(`[yakmesh-run] node spawn failed: ${err.message}`);
+      resolve(127);
+    });
     child.on('exit', (code) => { if (nodeChild === child) nodeChild = null; resolve(code ?? 1); });
   });
 }

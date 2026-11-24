@@ -1009,7 +1009,7 @@ curl -X POST http://localhost:3080/api/update/apply</code></pre>
                             <td>Supervisor swap + respawn history — first place to look after an upgrade</td></tr>
                     </tbody>
                 </table>
-                <p class="text-mountain-300">
+                <p class="text-mountain-300 mb-4">
                     <strong>Required:</strong> the staged-swap flow only works under the supervisor —
                     launch via <code>node scripts/yakmesh-run.js</code> (the
                     <code>start-yakmesh.sh</code>/<code>.bat</code> wrappers do this). A bare
@@ -1017,6 +1017,33 @@ curl -X POST http://localhost:3080/api/update/apply</code></pre>
                     <code>YAKMESH_ACT_AUTO_CONSENT=true</code> to auto-accept trusted offers for
                     unattended nodes.
                 </p>
+
+                <h4 class="font-semibold mb-3">Details that matter</h4>
+                <table class="option-table mb-4">
+                    <thead>
+                        <tr><th>Concern</th><th>Behavior</th></tr>
+                    </thead>
+                    <tbody class="text-mountain-300">
+                        <tr><td>Dependencies</td>
+                            <td><code>node_modules/</code> is preserved — when the new package's
+                            <code>package-lock.json</code> differs, the supervisor runs
+                            <code>npm install --omit=dev</code> post-swap before respawn (same for
+                            the CLI path). Offline node: run it manually — missing modules crash
+                            inside boot-grace and roll back.</td></tr>
+                        <tr><td>Manifest</td>
+                            <td>Release <code>.zip</code> packages carry <code>data/manifest.json</code>
+                            — it overlays by exception so the new fingerprint is exact and leftover
+                            files quarantine against the NEW tree. <code>.tgz</code> (npm) packages
+                            carry none: quarantine is skipped and the boot-time oracle handles strays
+                            under upgrade grace (manifest-hash mismatch marks the node
+                            "upgrade detected").</td></tr>
+                        <tr><td>pq-bridge / NPU prover</td>
+                            <td>Not part of the package — drop <code>yakos-pq-bridge*</code> beside
+                            <code>scripts/yakmesh-run.js</code> (exec bit required; the supervisor
+                            self-heals a lost one). Disable for testing:
+                            <code>YAKMESH_NO_BRIDGE=1</code>, <code>YAKMESH_NO_PROVER=1</code>.</td></tr>
+                    </tbody>
+                </table>
             </div>
 
             <!-- yakmesh migrate -->

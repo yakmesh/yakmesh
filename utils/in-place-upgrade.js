@@ -191,19 +191,31 @@ export function* hashableFiles(dir, base = dir) {
   }
 }
 
-function quarantineLeftovers(root, dataDir, rollbackDir, log) {
-  // Canonical hashed set: the new package's manifest file list.
+function quarantineLeftovers(root, dataDir, rollbackDir, log, { delivered, manifestShipped } = {}) {
+  // Canonical hashed set: the manifest file list — but ONLY when this
+  // package actually delivered a fresh manifest (data/manifest.json rides
+  // the .zip; the overlay wrote it moments ago). Without it the manifest on
+  // disk describes the PREVIOUS tree — quarantining against it deletes files
+  // the new code still needs (observed: server/gate-mitm.js purged by a
+  // manifest-less .tgz upgrade). A stale manifest lies; skip instead.
   let canonical = null;
-  try {
-    const m = JSON.parse(readFileSync(join(dataDir, 'manifest.json'), 'utf8'));
-    if (Array.isArray(m?.files)) {
-      canonical = new Set(m.files.map(f => String(f).replace(/\\/g, '/')));
-    }
-  } catch { }
+  if (manifestShipped) {
+    try {
+      const m = JSON.parse(readFileSync(join(dataDir, 'manifest.json'), 'utf8'));
+      if (Array.isArray(m?.files)) {
+        canonical = new Set(m.files.map(f => String(f).replace(/\\/g, '/')));
+      }
+    } catch { }
+  }
   if (!canonical) {
-    log('no manifest file list — leftover quarantine skipped');
+    log('no fresh manifest in package — leftover quarantine skipped ' +
+        '(boot-time oracle grace handles strays honestly)');
     return 0;
   }
+  // A file this package just delivered is never stale — the manifest is
+  // canonical but belt-and-suspenders: manifest-vs-package drift can only
+  // ever remove files, so union protects every delivered path.
+  for (const rel of delivered || []) canonical.add(rel);
 
   const qdir = join(dataDir, `update-quarantine-${Date.now()}`);
   const moved = [];
@@ -239,7 +251,9 @@ function quarantineLeftovers(root, dataDir, rollbackDir, log) {
 export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) {
   const rollbackDir = join(dataDir, `rollback-${Date.now()}`);
   const added = [];
+  const delivered = new Set();
   let overlaid = 0;
+  let manifestShipped = false;
   let sha = null;
 
   for (const { name, data } of entries) {
@@ -265,6 +279,8 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
     // target before overwrite or the whole swap dies with EACCES.
     try { chmodSync(dest, 0o644); } catch { }
     writeFileSync(dest, data);
+    delivered.add(rel);
+    if (isManifest) manifestShipped = true;
     overlaid++;
   }
 
@@ -274,7 +290,8 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
     writeFileSync(join(rollbackDir, 'added-files.json'), JSON.stringify(added));
   }
 
-  const quarantined = quarantineLeftovers(root, dataDir, rollbackDir, log);
+  const quarantined = quarantineLeftovers(root, dataDir, rollbackDir, log,
+    { delivered, manifestShipped });
   return {
     overlaid,
     added,

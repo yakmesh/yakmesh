@@ -27,6 +27,7 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
 import { existsSync, mkdirSync, writeFileSync, readFileSync, cpSync, readdirSync, renameSync } from 'fs';
+import { createHash } from 'node:crypto';
 import { join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -510,6 +511,11 @@ program
       return;
     }
 
+    // Snapshot the lockfile before the overlay — post-apply diff decides
+    // whether node_modules needs migrating.
+    const lockPath0 = join(ROOT, 'package-lock.json');
+    const lockBefore = existsSync(lockPath0)
+      ? createHash('sha256').update(readFileSync(lockPath0)).digest('hex') : null;
     const { overlaid, added, quarantined, rollbackDir } = applyUpgradePackage(entries, {
       root: ROOT,
       dataDir: DATA,
@@ -521,6 +527,23 @@ program
     if (added.length) console.log(chalk.green(`✓ Added: ${added.length} new files`));
     if (quarantined) console.log(chalk.yellow(`⚠ Quarantined: ${quarantined} leftover file(s) not in new manifest`));
     if (rollbackDir) console.log(chalk.gray(`  Rollback: ${rollbackDir}`));
+
+    // Dependency migration — node_modules is never overlaid, so a lockfile
+    // change means the new tree needs modules the old env lacks.
+    const lockPath = join(ROOT, 'package-lock.json');
+    const lockNow = existsSync(lockPath)
+      ? createHash('sha256').update(readFileSync(lockPath)).digest('hex') : null;
+    if (lockNow !== lockBefore) {
+      console.log(chalk.gray('  package-lock changed — installing dependencies...'));
+      try {
+        execSync('npm install --omit=dev --no-audit --no-fund --loglevel=error',
+          { cwd: ROOT, timeout: 300000, stdio: ['ignore', 'pipe', 'pipe'] });
+        console.log(chalk.green('✓ Dependencies migrated'));
+      } catch (e) {
+        console.log(chalk.yellow(`⚠ npm install failed (${e.message}) — run ` +
+          '`npm install --omit=dev` manually before starting the node'));
+      }
+    }
 
     // Requirements met — offer to launch under the supervisor so the node
     // (and its update machinery) runs in the designed mode.
