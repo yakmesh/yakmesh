@@ -74,6 +74,18 @@ export class GateMitm {
     this._ca = null;
     this._ctx = new Map();      // host -> SecureContext (minted cert)
     this._sess = new Map();     // origin key -> http2.ClientHttp2Session
+    // Hosts that fingerprint-gate the h2 edge — Microsoft refuses our
+    // ClientHello on the login plane (ALPN absent → protocol error).
+    // MITM there can only fail closed; the raw tunnel keeps the hop
+    // honest AND keeps auth traffic end-to-end — never terminate a
+    // login plane. Env-tunable: YAKGATE_MITM_SKIP=host,host — and
+    // auto-learned at session connect when h2 is refused.
+    this.skip = new Set('login.microsoftonline.com,login.live.com,'
+      + 'login.microsoft.com,login.windows.net,login.live-int.com'
+      .split(','));
+    for (const h of (process.env.YAKGATE_MITM_SKIP || '').split(',')) {
+      const t = h.trim().toLowerCase(); if (t) this.skip.add(t);
+    }
     // two inner servers, the TLSSocket routed by negotiated ALPN.
     // libsoup advertises h2-ONLY through SOCKS tunnels — an h1-only ALPN
     // list sends every client to the raw-tunnel fallback (client
@@ -128,6 +140,8 @@ export class GateMitm {
   shouldMitm(host) {
     if (!this.enabled || !host) return false;
     host = host.toLowerCase();
+    for (const h of this.skip)
+      if (host === h || host.endsWith('.' + h)) return false;
     if (this.all) return true;
     for (const h of this.hosts)
       if (host === h || host.endsWith('.' + h)) return true;
@@ -267,6 +281,16 @@ export class GateMitm {
     s.on('error', drop);
     s.on('goaway', drop);
     s.on('close', drop);
+    s.on('connect', () => {
+      // upstream answered our ClientHello without h2 — fingerprint-
+      // gated (Microsoft login plane does this). MITM can only fail
+      // closed here: learn the host so later CONNECTs take the raw
+      // tunnel, then drop this dead session so nothing queues on it.
+      if (s.socket.alpnProtocol !== 'h2' && !s.destroyed) {
+        this.skip.add(host);
+        try { s.destroy(); } catch {}
+      }
+    });
     this._sess.set(key, s);
     return s;
   }
