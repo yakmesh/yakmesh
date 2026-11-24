@@ -3277,3 +3277,75 @@ body.sidebar-narrow .ym-particles-container {
 [data-theme="samuha"] body::after {
     background-image: url('assets/silhouettes/samuha-capacity.svg');
 }
+
+/* Docs Search — injected by initDocsSearch (docs.js) */
+.docs-search {
+  position: relative;
+  padding: 0 0.75rem 0.75rem;
+}
+.docs-search-input {
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.8rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.4rem;
+  color: inherit;
+  outline: none;
+}
+.docs-search-input:focus {
+  border-color: var(--theme-accent, #fbbf24);
+  background: rgba(255, 255, 255, 0.08);
+}
+.docs-search-input::placeholder { opacity: 0.45; }
+.docs-search-results {
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  top: 100%;
+  z-index: 60;
+  max-height: 22rem;
+  overflow-y: auto;
+  background: #1c1207;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.4rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.docs-search-hit {
+  display: block;
+  padding: 0.5rem 0.6rem;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.docs-search-hit:last-child { border-bottom: none; }
+.docs-search-hit:hover, .docs-search-hit.sel {
+  background: var(--theme-glow, rgba(251, 191, 36, 0.1));
+}
+.docs-search-hit-page {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--theme-accent, #fbbf24);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.docs-search-hit-head {
+  display: block;
+  font-size: 0.82rem;
+  color: #f5f5f4;
+  margin: 0.1rem 0;
+}
+.docs-search-hit-x {
+  display: block;
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.docs-search-none {
+  padding: 0.75rem;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.4);
+  text-align: center;
+}

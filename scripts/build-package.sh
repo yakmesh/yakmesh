@@ -13,6 +13,26 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
+
+# Stamp the release version into the docs BEFORE archiving — display
+# slots (data-docver spans + version.js) update to package.json's version;
+# historical/changelog mentions are untouched.
+#
+# Canonical docs source is ../website/docs — docs/ and website/docs/ here are
+# mirrors synced by build:docs (mirrorDirectory PRUNES extras, so stamping an
+# internal copy directly is both wrong and reversible). Order matters:
+# stamp canonical → build:docs mirrors down + rebuilds the embedded bundle.
+STAMPER="../website/docs/tools/stamp-version.mjs"
+if [ -f "$STAMPER" ]; then
+    node "$STAMPER"
+    npm run --silent build:docs || echo "warn: build:docs failed — bundle stale" >&2
+elif [ -f docs/tools/stamp-version.mjs ]; then
+    # canonical tree absent (shallow checkout) — stamp the internal copy
+    node docs/tools/stamp-version.mjs || \
+        echo "warn: stamp-version failed" >&2
+else
+    echo "warn: no stamp-version.mjs — docs versions not stamped" >&2
+fi
 OUT="${1:-/tmp/yakmesh-package.zip}"
 STAGE=$(mktemp -d /tmp/yakmesh-pkg.XXXXXX)
 trap 'rm -rf "$STAGE"' EXIT

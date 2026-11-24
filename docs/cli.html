@@ -709,7 +709,7 @@
                 <div>
                     <div class="flex items-center gap-3">
                         <h1 class="text-4xl font-bold">CLI Commands</h1>
-                        <span class="theme-badge text-xs px-2 py-1 rounded-full">v3.5.10</span>
+                        <span class="theme-badge text-xs px-2 py-1 rounded-full"><span data-docver>v3.5.15</span></span>
                     </div>
                     <p class="theme-accent">Command-line interface for YAKMESH nodes</p>
                 </div>
@@ -924,6 +924,99 @@ node cli\index.js upgrade C:\share\yakmesh-3.5.10.tgz
 
 # Preview the file list first
 yakmesh upgrade yakmesh-3.5.10.tgz --dry-run</code></pre>
+            </div>
+
+            <!-- Upgrade paths end-to-end -->
+            <div class="command-block p-6 mb-6">
+                <h3 class="text-lg font-semibold mb-4 theme-accent">Upgrade paths — what actually happens</h3>
+                <p class="text-mountain-300 mb-4">
+                    All upgrades funnel through the same swap engine. The difference is only how the package
+                    gets staged. <code>data/</code>, <code>node_modules/</code>, <code>models/</code>, and
+                    <code>.git/</code> are never touched; every overwritten file is backed up to
+                    <code>data/rollback-&lt;ts&gt;/</code> first.
+                </p>
+
+                <h4 class="font-semibold mb-3">1. Manual package (the usual tester path)</h4>
+                <pre class="language-bash mb-4"><code># Stop the node, then:
+yakmesh upgrade yakmesh-3.5.10.tgz
+
+# If the node IS running, the CLI adapts:
+#  • supervised (yakmesh-run) → stages via the update API, asks to apply
+#  • unsupervised            → stage-only; applies on the next yakmesh-run launch</code></pre>
+
+                <h4 class="font-semibold mb-3">2. On a running supervised node (no stop needed)</h4>
+                <pre class="language-bash mb-4"><code># Stage a package (raw .zip or .tgz bytes), then apply:
+curl -X POST http://localhost:3080/api/update/stage \
+     -H 'Content-Type: application/octet-stream' \
+     --data-binary @yakmesh-3.5.10.tgz
+curl -X POST http://localhost:3080/api/update/apply</code></pre>
+                <p class="text-mountain-300 mb-4">
+                    <code>/api/update/apply</code> writes <code>data/act-restart.json</code> and exits the
+                    node; the supervisor performs the swap on respawn. The dashboard ⬆️ Updates card runs
+                    exactly these two calls.
+                </p>
+
+                <h4 class="font-semibold mb-3">3. Mesh-announced upgrade (ACT offer)</h4>
+                <p class="text-mountain-300 mb-4">
+                    A trusted landmark announces a release by gossiping a signed
+                    <code>upgrade:proposal</code>. Nothing auto-installs — every receiving node gates the
+                    offer:
+                </p>
+                <ol class="list-decimal list-inside space-y-2 text-mountain-300 mb-4 ml-2">
+                    <li><strong>Trust gate</strong> — the announcer must be pinned in
+                        <code>updates.trustedAnnouncers</code> (by <code>persistentId</code>, which survives
+                        code swaps) or hold KARMA ≥ AWAKENED.</li>
+                    <li><strong>Signature</strong> — the Hourglass OTS signature is verified when the
+                        pq-bridge is available; unverifiable offers are stored flagged, not silently
+                        accepted.</li>
+                    <li><strong>Operator consent</strong> — a decision box renders on the console (Y/N on a
+                        TTY). Headless nodes answer via loopback-only endpoints:
+                        <code>POST /api/update/accept</code> or <code>/api/update/decline</code>.</li>
+                    <li><strong>Fetch + verify</strong> — on accept, the package bytes are pulled from the
+                        announcer and verified against the <code>packageSha256</code> inside the signed
+                        proposal, then staged at <code>data/pending-update/package.zip</code>.</li>
+                    <li><strong>Staged swap</strong> — the node writes <code>data/act-restart.json</code>
+                        and exits cleanly; <code>yakmesh-run</code> re-verifies the staged zip against
+                        <code>pending-update/offer.json</code>, backs up the tree, overlays, and respawns.
+                        If the new build dies inside the 60s boot grace window, the rollback restores and
+                        the supervisor exits non-zero.</li>
+                </ol>
+
+                <h4 class="font-semibold mb-3">Announcing a release (landmark operator)</h4>
+                <pre class="language-bash mb-4"><code>curl -X POST http://localhost:3080/api/update/announce \
+     -H 'Content-Type: application/json' \
+     -d '{"newCodeHash":"&lt;sha256-of-release&gt;","changelog":"v3.5.15 — …",
+          "packagePath":"./dist/yakmesh-3.5.15.zip"}'</code></pre>
+                <p class="text-mountain-300 mb-4">
+                    <code>newCodeHash</code> is the announced network fingerprint; the package's own
+                    sha256+size are folded into the signed proposal automatically when
+                    <code>packagePath</code> is given.
+                </p>
+
+                <h4 class="font-semibold mb-3">Status + rollback</h4>
+                <table class="option-table mb-4">
+                    <thead>
+                        <tr><th>Endpoint / file</th><th>Purpose</th></tr>
+                    </thead>
+                    <tbody class="text-mountain-300">
+                        <tr><td><code>GET /api/update</code></td>
+                            <td>Pending offer, staged package, trust pins, supervised flag</td></tr>
+                        <tr><td><code>data/pending-update/</code></td>
+                            <td>Staged <code>package.zip</code> + <code>offer.json</code> (expected sha256)</td></tr>
+                        <tr><td><code>data/rollback-&lt;ts&gt;/</code></td>
+                            <td>Pre-swap backup — copy files back to revert, or let boot-grace do it</td></tr>
+                        <tr><td><code>data/supervisor.log</code></td>
+                            <td>Supervisor swap + respawn history — first place to look after an upgrade</td></tr>
+                    </tbody>
+                </table>
+                <p class="text-mountain-300">
+                    <strong>Required:</strong> the staged-swap flow only works under the supervisor —
+                    launch via <code>node scripts/yakmesh-run.js</code> (the
+                    <code>start-yakmesh.sh</code>/<code>.bat</code> wrappers do this). A bare
+                    <code>node server/index.js</code> never applies staged updates. Set
+                    <code>YAKMESH_ACT_AUTO_CONSENT=true</code> to auto-accept trusted offers for
+                    unattended nodes.
+                </p>
             </div>
 
             <!-- yakmesh migrate -->
@@ -1461,11 +1554,11 @@ Triangulation:
           <a href="version-history.html" class="theme-accent text-sm font-normal ml-auto">full version history →</a>
         </h2>
         <div class="bg-mountain-800 rounded-xl p-6 border border-mountain-700">
-          <p class="text-mountain-300">Introduced in <span class="theme-badge px-2 py-1 rounded">v1.0.2</span> — Initial CLI.</p>
+          <p class="text-mountain-300">Introduced in <span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.15</span></span> — Initial CLI.</p>
           <ul class="space-y-1.5 text-mountain-300 mt-3">
-            <li><span class="theme-badge px-2 py-1 rounded">v2.1.0</span> — Bookmark CLI commands</li>
+            <li><span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.15</span></span> — Bookmark CLI commands</li>
 
-            <li><span class="theme-badge px-2 py-1 rounded">v2.2.0</span> — Remote bookmark + domain transfer commands</li>
+            <li><span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.15</span></span> — Remote bookmark + domain transfer commands</li>
           
           </ul>
         </div>
