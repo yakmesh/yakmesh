@@ -12,6 +12,7 @@ document.addEventListener('DOMContentLoaded', function() {
   initDashboardButton();
   initSidebar();
   initActiveLinks();
+  initDocsSearch();
   initParticles();
   initTabs();
 });
@@ -628,3 +629,113 @@ function initTabs() {
 }
 
 
+
+/**
+ * Docs Search — injected into the sidebar, no per-page markup.
+ * Index lazy-loads on first focus as a script tag (search-index.js sets
+ * window.__YM_DOCS_INDEX) so file:// pages work where fetch() can't.
+ * '/' focuses the box; arrows/enter navigate; esc closes.
+ */
+function initDocsSearch() {
+  var nav = document.querySelector('.sidebar-nav');
+  if (!nav || document.querySelector('.docs-search')) return;
+
+  var wrap = document.createElement('div');
+  wrap.className = 'docs-search';
+  wrap.innerHTML =
+    '<input type="search" class="docs-search-input" placeholder="Search docs  (/)" aria-label="Search documentation" autocomplete="off">' +
+    '<div class="docs-search-results" hidden></div>';
+  nav.parentNode.insertBefore(wrap, nav);
+
+  var input = wrap.querySelector('.docs-search-input');
+  var results = wrap.querySelector('.docs-search-results');
+  var index = null, loading = false, sel = -1;
+
+  function ensureIndex(cb) {
+    if (index) return cb(index);
+    if (loading) return;
+    loading = true;
+    var s = document.createElement('script');
+    s.src = 'search-index.js';
+    s.onload = function() { index = window.__YM_DOCS_INDEX || []; cb(index); };
+    s.onerror = function() { loading = false; };
+    document.head.appendChild(s);
+  }
+
+  function excerpt(x, q, n) {
+    var i = x.toLowerCase().indexOf(q.toLowerCase());
+    if (i < 0) return x.slice(0, n);
+    var lo = Math.max(0, i - 30);
+    return (lo ? '…' : '') + x.slice(lo, lo + n).trim() + '…';
+  }
+
+  function score(sec, q) {
+    var lq = q.toLowerCase();
+    if (sec.h.toLowerCase().indexOf(lq) >= 0) return 3;
+    if (sec.x.toLowerCase().indexOf(lq) >= 0) return 1;
+    return 0;
+  }
+
+  function render(q) {
+    var hits = [];
+    for (var pi = 0; pi < index.length && hits.length < 14; pi++) {
+      var page = index[pi];
+      var titleHit = page.t.toLowerCase().indexOf(q.toLowerCase()) >= 0;
+      for (var si = 0; si < page.s.length; si++) {
+        var sec = page.s[si];
+        var sc = score(sec, q) + (titleHit ? 2 : 0);
+        if (sc > 0) hits.push({ page: page.p, t: page.t, a: sec.a, h: sec.h, x: sec.x, sc: sc });
+        if (hits.length >= 14) break;
+      }
+    }
+    hits.sort(function(a, b) { return b.sc - a.sc; });
+    sel = hits.length ? 0 : -1;
+    results.innerHTML = hits.length
+      ? hits.map(function(r, i) {
+          return '<a class="docs-search-hit' + (i === sel ? ' sel' : '') + '" href="' +
+            r.page + (r.a ? '#' + r.a : '') + '">' +
+            '<span class="docs-search-hit-page">' + r.t + '</span>' +
+            '<span class="docs-search-hit-head">' + r.h + '</span>' +
+            '<span class="docs-search-hit-x">' + excerpt(r.x, q, 90) + '</span></a>';
+        }).join('')
+      : '<div class="docs-search-none">no matches</div>';
+    results.hidden = false;
+    return hits;
+  }
+
+  var hits = [];
+  input.addEventListener('focus', function() {
+    ensureIndex(function(idx) {
+      index = idx;
+      if (input.value.trim().length >= 2) hits = render(input.value.trim());
+    });
+  });
+  input.addEventListener('input', function() {
+    var q = input.value.trim();
+    if (q.length < 2) { results.hidden = true; hits = []; return; }
+    if (index) hits = render(q); else ensureIndex(function(idx) { index = idx; hits = render(q); });
+  });
+  input.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') { input.value = ''; results.hidden = true; input.blur(); }
+    else if (e.key === 'ArrowDown' && hits.length) {
+      sel = Math.min(sel + 1, hits.length - 1);
+      results.querySelectorAll('.docs-search-hit').forEach(function(el, i) { el.classList.toggle('sel', i === sel); });
+      e.preventDefault();
+    } else if (e.key === 'ArrowUp' && hits.length) {
+      sel = Math.max(sel - 1, 0);
+      results.querySelectorAll('.docs-search-hit').forEach(function(el, i) { el.classList.toggle('sel', i === sel); });
+      e.preventDefault();
+    } else if (e.key === 'Enter' && sel >= 0 && hits[sel]) {
+      var r = hits[sel];
+      window.location.href = r.page + (r.a ? '#' + r.a : '');
+    }
+  });
+  document.addEventListener('click', function(e) {
+    if (!wrap.contains(e.target)) results.hidden = true;
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+      e.preventDefault(); input.focus();
+    }
+  });
+}
