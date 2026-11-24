@@ -61,8 +61,13 @@ export function* zipEntries(buf) {
     const nameLen = buf.readUInt16LE(p + 28);
     const extraLen = buf.readUInt16LE(p + 30);
     const commentLen = buf.readUInt16LE(p + 32);
+    const extAttr = buf.readUInt32LE(p + 38);
     const localOff = buf.readUInt32LE(p + 42);
     const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8');
+    // Unix mode rides the high 16 bits of external attributes when the zip
+    // was made on a unix host — needed to restore exec bits on vendored
+    // binaries (yakos-pq-bridge et al.) through the overlay.
+    const mode = extAttr >>> 16;
 
     // Local header: name/extra lengths can differ — re-read them
     const lNameLen = buf.readUInt16LE(localOff + 26);
@@ -75,7 +80,7 @@ export function* zipEntries(buf) {
     else if (method === 8) data = inflateRawSync(comp);
     else throw new Error(`unsupported zip method ${method} for ${name}`);
 
-    yield { name, data };
+    yield { name, data, mode };
     p += 46 + nameLen + extraLen + commentLen;
   }
 }
@@ -108,7 +113,7 @@ export function zipStore(entries) {
   const parts = [];
   const central = [];
   let offset = 0;
-  for (const { name, data } of entries) {
+  for (const { name, data, mode = 0o644 } of entries) {
     const nameBuf = Buffer.from(name, 'utf8');
     const crc = crc32(data);
     const local = Buffer.alloc(30);
@@ -127,7 +132,7 @@ export function zipStore(entries) {
 
     const cd = Buffer.alloc(46);
     cd.writeUInt32LE(0x02014b50, 0);
-    cd.writeUInt16LE(20, 4);           // version made by
+    cd.writeUInt16LE((3 << 8) | 20, 4); // version made by: unix host, v2.0
     cd.writeUInt16LE(20, 6);           // version needed
     cd.writeUInt16LE(0x0800, 8);       // UTF-8 flag
     cd.writeUInt16LE(0, 10);           // method: stored
@@ -137,6 +142,7 @@ export function zipStore(entries) {
     cd.writeUInt32LE(data.length, 20);
     cd.writeUInt32LE(data.length, 24);
     cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE((mode & 0xffff) << 16, 38); // external attrs: unix mode
     cd.writeUInt32LE(offset, 42);      // local header offset
     central.push(Buffer.concat([cd, nameBuf]));
     offset += 30 + nameBuf.length + data.length;
@@ -159,7 +165,7 @@ export function* walk(dir, base = dir) {
       if (EXCLUDE_DIRS.has(rel.split('/')[0])) continue;
       yield* walk(p, base);
     } else {
-      yield { abs: p, rel };
+      yield { abs: p, rel, mode: statSync(p).mode & 0o777 };
     }
   }
 }
@@ -256,7 +262,7 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
   let manifestShipped = false;
   let sha = null;
 
-  for (const { name, data } of entries) {
+  for (const { name, data, mode } of entries) {
     const rel = name.replace(/\\/g, '/');
     const top = rel.split('/')[0];
     // data/manifest.json is build metadata, not runtime state — it must ride
@@ -279,6 +285,9 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
     // target before overwrite or the whole swap dies with EACCES.
     try { chmodSync(dest, 0o644); } catch { }
     writeFileSync(dest, data);
+    // Restore exec bits from the zip's unix mode — vendored binaries
+    // (vendor/pq-bridge et al.) must land executable or they spawn EACCES.
+    if (mode && (mode & 0o111)) { try { chmodSync(dest, 0o755); } catch { } }
     delivered.add(rel);
     if (isManifest) manifestShipped = true;
     overlaid++;

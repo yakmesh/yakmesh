@@ -46,6 +46,32 @@ cp -r models "$STAGE/" 2>/dev/null || true
 cp -r public/c2c "$STAGE/" 2>/dev/null || true
 cp -r templates "$STAGE/" 2>/dev/null || true
 
+# Vendor pq-bridge binaries — packaged under vendor/pq-bridge/<platform-arch>
+# so ONE zip serves every target and upgrades deliver bridge updates too.
+# Drop sources, in order: vendor/pq-bridge/ in the working tree (gitignored
+# content — binaries never enter git), then legacy root drops.
+mkdir -p "$STAGE/vendor/pq-bridge"
+STAGED_BIN=0
+for f in vendor/pq-bridge/*; do
+  [ -f "$f" ] || continue
+  cp "$f" "$STAGE/vendor/pq-bridge/" && STAGED_BIN=1
+done
+# Legacy root drops → normalized vendor names (only when vendor/ didn't supply)
+if [ ! -f "$STAGE/vendor/pq-bridge/yakos-pq-bridge-linux-x64" ]; then
+  for f in yakos-pq-bridge yakos-pq-bridge-[0-9]*; do
+    [ -f "$f" ] && head -c4 "$f" | grep -q ELF && \
+      cp "$f" "$STAGE/vendor/pq-bridge/yakos-pq-bridge-linux-x64" && STAGED_BIN=1 && break
+  done
+fi
+if [ ! -f "$STAGE/vendor/pq-bridge/yakos-pq-bridge-win-x64.exe" ]; then
+  for f in yakos-pq-bridge.exe yakos-pq-bridge-[0-9]*.exe; do
+    [ -f "$f" ] && cp "$f" "$STAGE/vendor/pq-bridge/yakos-pq-bridge-win-x64.exe" && STAGED_BIN=1 && break
+  done
+fi
+chmod 755 "$STAGE/vendor/pq-bridge"/* 2>/dev/null || true
+[ "$STAGED_BIN" = 1 ] && echo "   pq-bridge binaries staged: $(ls "$STAGE/vendor/pq-bridge" | tr '\n' ' ')" \
+  || echo "warn: no pq-bridge binaries — package relies on external/service bridge" >&2
+
 # Normalize modes — stale FileGuardian/codebase-lock 555s on the working tree
 # must not leak into deploy packages (they break later in-place updates).
 find "$STAGE" -type d -exec chmod 755 {} +

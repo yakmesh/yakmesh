@@ -186,8 +186,22 @@ let bridgeBin;           // undefined = unresolved, null = none found
 let bridgeWarned = false;
 let bridgeSpawnWarned = false;
 
+// Packaged layout (v3.5.16+): per-arch binaries ride the package under
+// vendor/pq-bridge/ — the platform/arch pair picks its file at resolve
+// time, so one zip serves every supported target.
+const VENDOR_BRIDGE = {
+  'linux-x64': 'vendor/pq-bridge/yakos-pq-bridge-linux-x64',
+  'linux-arm64': 'vendor/pq-bridge/yakos-pq-bridge-linux-arm64',
+  'win32-x64': 'vendor/pq-bridge/yakos-pq-bridge-win-x64.exe',
+  'darwin-arm64': 'vendor/pq-bridge/yakos-pq-bridge-darwin-arm64',
+};
+
 function resolveBridgeBin() {
   if (process.env.YAKOS_PQ_BRIDGE_BIN) return process.env.YAKOS_PQ_BRIDGE_BIN;
+  // 1. Packaged vendor binary for this platform/arch
+  const vendored = VENDOR_BRIDGE[`${process.platform}-${process.arch}`];
+  if (vendored && existsSync(join(ROOT, vendored))) return join(ROOT, vendored);
+  // 2. Legacy drop at install root
   const exe = process.platform === 'win32' ? 'yakos-pq-bridge.exe' : 'yakos-pq-bridge';
   const exact = join(ROOT, exe);
   if (existsSync(exact)) return exact;

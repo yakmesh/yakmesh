@@ -6,7 +6,7 @@
  * Regenerate with: npm run build:docs
  * Source: website/docs/
  * 
- * @generated 2026-11-24T23:45:49.485Z
+ * @generated 2026-11-24T23:58:12.200Z
  * @module embedded-docs/bundle
  */
 
@@ -14,7 +14,7 @@
  * Master hash of the entire documentation bundle.
  * Computed as: SHA3-256(sorted individual file hashes joined)
  */
-export const BUNDLE_HASH = 'd6562da4f598aa3e718983a24fe712f581cd10ee5c7efecf7dfb8bb52a3f3f2e';
+export const BUNDLE_HASH = '3eac30e0c32b1b40e1ecac42182bfa0f7aed4c5d5c7873b7d63ea4390016944c';
 
 /**
  * Version of the documentation bundle.
@@ -25,7 +25,7 @@ export const BUNDLE_VERSION = '3.5.15';
 /**
  * Build timestamp (ISO 8601)
  */
-export const BUNDLE_BUILT_AT = '2026-11-24T23:45:49.485Z';
+export const BUNDLE_BUILT_AT = '2026-11-24T23:58:12.200Z';
 
 /**
  * Index of all files in the documentation bundle.
@@ -334,8 +334,8 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "cli.html": {
-    "hash": "49e97b50f4a15745972df92faa70c41051260e0f2037695b4fc16ba18ea39440",
-    "size": 80570,
+    "hash": "a70bf3afd3041f340cb6940b44c832cb3e553e80ae85448f788fbae90f322166",
+    "size": 80970,
     "contentType": "text/html; charset=utf-8"
   },
   "configuration.html": {

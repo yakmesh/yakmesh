@@ -112,3 +112,6 @@ yakos-keystore-*
 
 # Runtime logs — supervisor tee output, never ship
 logs/
+
+# vendored native binaries — drop zone for build-package, never committed
+vendor/pq-bridge/yakos-pq-bridge-*

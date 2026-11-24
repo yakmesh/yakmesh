@@ -1038,9 +1038,13 @@ curl -X POST http://localhost:3080/api/update/apply</code></pre>
                             under upgrade grace (manifest-hash mismatch marks the node
                             "upgrade detected").</td></tr>
                         <tr><td>pq-bridge / NPU prover</td>
-                            <td>Not part of the package — drop <code>yakos-pq-bridge*</code> beside
-                            <code>scripts/yakmesh-run.js</code> (exec bit required; the supervisor
-                            self-heals a lost one). Disable for testing:
+                            <td><code>.zip</code> packages vendor per-arch bridge binaries under
+                            <code>vendor/pq-bridge/&lt;platform&gt;-&lt;arch&gt;</code> — the supervisor
+                            resolves the matching binary, self-heals a lost exec bit, and adopts any
+                            bridge already answering <code>:9995</code> (the YakOS service wins).
+                            Legacy root drops (<code>yakos-pq-bridge[.exe]</code>) still work.
+                            Bridge availability is reported in <code>GET /api/update</code>
+                            (<code>pqBridge.available</code>). Disable for testing:
                             <code>YAKMESH_NO_BRIDGE=1</code>, <code>YAKMESH_NO_PROVER=1</code>.</td></tr>
                     </tbody>
                 </table>

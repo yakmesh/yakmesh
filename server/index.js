@@ -5821,7 +5821,7 @@ export class YakmeshNode {
     // These endpoints decide whether this machine joins a proposed
     // network. Loopback-only: the operator is the authority.
 
-    app.get('/api/update', (req, res) => {
+    app.get('/api/update', async (req, res) => {
       // Surface a manually-staged package (dashboard upload) alongside
       // mesh-announced offers — the dashboard needs one status view.
       let stagedPackage = null;
@@ -5851,6 +5851,13 @@ export class YakmeshNode {
         supervised: process.env.YAKMESH_SUPERVISED === '1',
         trustedAnnouncers: this.config.updates?.trustedAnnouncers || [],
         autoConsent: process.env.YAKMESH_ACT_AUTO_CONSENT === 'true',
+        // Honest bridge report — offer signature verification, hourglass
+        // signing, and hardware proofs all depend on this being true.
+        pqBridge: {
+          available: await avothBridge.isAvailable(),
+          url: process.env.YAKOS_PQ_BRIDGE || 'http://127.0.0.1:9995',
+          managed: !!process.env.YAKMESH_SUPERVISED, // supervisor owns spawn/adopt
+        },
       });
     });
 
