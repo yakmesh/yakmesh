@@ -35,6 +35,11 @@ From `~/Desktop/YakOS/yakos-pq-bridge` (crate + sibling path-deps):
 
     # darwin-arm64 — needs osxcross + Apple SDK; not set up here.
 
-cfg() layout: cfg(windows) pulls winreg (PnP PCI enum), cfg(not(windows))
-pulls yakos-gpu-crypto (dlopen libcuda — CPU-only triad on Windows is by
-design, reported honestly via /status).
+cfg() layout: cfg(windows) pulls winreg (PnP PCI enum) AND
+yakos-gpu-crypto — Windows has full GPU triad when two runtime-loaded
+libs are present: nvcuda.dll (ships with any NVIDIA driver; driver API
+is identical to libcuda.so) and gpu_crypto.dll (the kernel lib, built
+from cuda/avoth_kernels.cu + vram_swap.cu — needs nvcc on a Windows
+host: `nvcc --shared -o gpu_crypto.dll avoth_kernels.cu vram_swap.cu`,
+drop beside the .exe or in %YAKOS_ROOT%\{bin,lib}). Absent libs degrade
+to CPU honestly via /status — no faked capability.
