@@ -125,25 +125,40 @@ export const BIBLE_BOOKS = {
  * Parse a scripture reference (e.g., \"John 3:16\" or \"Gen 1:1-5\")
  */
 export function parseReference(ref) {
-  // Pattern: Book Chapter:Verse(-EndVerse)?
+  // Patterns: "Book Chapter:Verse(-EndVerse)?" or single-chapter "Book Verse"
   const pattern = /^(\d?\s*[A-Za-z]+)\s*(\d+):(\d+)(?:-(\d+))?$/;
-  const match = ref.trim().match(pattern);
+  const barePattern = /^(\d?\s*[A-Za-z]+)\s*(\d+)(?:-(\d+))?$/;
+  const t = ref.trim();
+  const match = t.match(pattern);
+  let bookPart, chapter, startVerse, endVerse;
 
-  if (!match) return null;
-
-  const [, bookPart, chapter, startVerse, endVerse] = match;
-  const bookName = bookPart.trim();
-
-  // Find the book
-  let foundBook = null;
-  for (const [name, data] of Object.entries(BIBLE_BOOKS)) {
-    if (name.toLowerCase() === bookName.toLowerCase() ||
-      data.abbrev.some(a => a.toLowerCase() === bookName.toLowerCase())) {
-      foundBook = { name, ...data };
-      break;
+  const findBook = (name) => {
+    for (const [n, d] of Object.entries(BIBLE_BOOKS)) {
+      if (n.toLowerCase() === name.toLowerCase() ||
+        d.abbrev.some(a => a.toLowerCase() === name.toLowerCase())) {
+        return { name: n, ...d };
+      }
     }
+    return null;
+  };
+
+  if (match) {
+    [, bookPart, chapter, startVerse, endVerse] = match;
+  } else {
+    const bm = t.match(barePattern);
+    if (!bm) return null;
+    bookPart = bm[1];
+    const found = findBook(bookPart.trim());
+    if (!found || found.chapters !== 1) return null;  // bare V only for 1-ch books
+    return {
+      book: found.name, chapter: 1,
+      startVerse: parseInt(bm[2], 10),
+      endVerse: bm[3] ? parseInt(bm[3], 10) : parseInt(bm[2], 10),
+      testament: found.testament,
+    };
   }
 
+  const foundBook = findBook(bookPart.trim());
   if (!foundBook) return null;
 
   return {
@@ -258,8 +273,8 @@ export class MLVContentAdapter extends ContentAdapter {
     const parsed = parseReference(reference);
     if (!parsed) return null;
 
-    // Build the lookup key
-    const key = `${parsed.book} ${parsed.chapter}:${parsed.startVerse}`;
+    // Build the lookup key (index stores keys lowercased)
+    const key = `${parsed.book} ${parsed.chapter}:${parsed.startVerse}`.toLowerCase();
 
     // Check verse index
     const verse = this.verseIndex.get(key);
