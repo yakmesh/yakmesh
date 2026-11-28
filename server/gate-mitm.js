@@ -52,6 +52,29 @@ const DROP_RES = new Set([
   'proxy-authenticate', 'proxy-authorization',
 ]);
 
+// Chrome emits request headers in a canonical order — forwarding the
+// client's own order leaks a non-Chrome ordering into the h2 HEADERS
+// frame (header order is an akamai h2 fingerprint element). Rank map
+// mirrors Chrome's layout; unlisted headers slot after the standard
+// block, cookie always last.
+const H_RANK = {
+  'cache-control': 5, 'pragma': 6, 'dnt': 7, 'content-length': 8,
+  'sec-ch-ua': 10, 'sec-ch-ua-mobile': 11, 'sec-ch-ua-platform': 12,
+  'sec-ch-ua-arch': 13, 'sec-ch-ua-bitness': 14,
+  'sec-ch-ua-full-version': 15, 'sec-ch-ua-full-version-list': 16,
+  'sec-ch-ua-model': 17, 'sec-ch-ua-wow64': 18,
+  'sec-ch-ua-form-factors': 19,
+  'upgrade-insecure-requests': 30,
+  'origin': 35, 'content-type': 36,
+  'user-agent': 40, 'accept': 50,
+  'sec-fetch-site': 60, 'sec-fetch-mode': 61,
+  'sec-fetch-user': 62, 'sec-fetch-dest': 63,
+  'referer': 70,
+  'accept-encoding': 80, 'accept-language': 90,
+  'priority': 95,
+  'cookie': 200,
+};
+
 // async spawn — spawnSync here would stall the whole event loop (every
 // proxied request on the box) for the duration of the mint.
 const sh = (args, input) => new Promise((resolve, reject) => {
@@ -101,7 +124,14 @@ export class GateMitm {
     this.skip = new Set('live.com,microsoftonline.com,windows.net,'
       + 'microsoft.com,live-int.com,msauth.net,msftauth.net,'
       + 'office.com,office365.com,'
-      + 'discord.com,discord.gg'
+      + 'discord.com,discord.gg,'
+      // google perimeter: gmail "account temporarily unavailable" was the
+      // same class of refusal as outlook's StartupData 401 — google's risk
+      // engine fingerprints the upstream leg, and token calls fan out to
+      // googleapis.com/googleusercontent.com which must share the
+      // fingerprint the token was issued on.
+      + 'google.com,googleapis.com,googleusercontent.com,'
+      + 'gmail.com,youtube.com'
       .split(','));
     for (const h of (process.env.YAKGATE_MITM_SKIP || '').split(',')) {
       const t = h.trim().toLowerCase(); if (t) this.skip.add(t);
@@ -336,9 +366,11 @@ export class GateMitm {
         : null;
       s = http2.connect(`https://${host}:${port}`, {
       // Chrome-shaped h2 SETTINGS — the frame itself is a fingerprint.
+      // ENABLE_PUSH intentionally absent: Chrome stopped sending setting 2
+      // when push support was removed (~v106) — a modern ClientHello
+      // carrying a pre-106 frame is a stale-version tell.
       settings: {
         headerTableSize: 65536,
-        enablePush: false,
         maxConcurrentStreams: 1000,
         initialWindowSize: 6291456,
         maxHeaderListSize: 262144,
@@ -378,7 +410,14 @@ export class GateMitm {
       if (s.socket.alpnProtocol !== 'h2' && !s.destroyed) {
         this.skip.add(host);
         try { s.destroy(); } catch {}
+        return;
       }
+      // Chrome opens a ~15.7MB connection-level flow-control window — a
+      // WINDOW_UPDATE increment of 15663105 right after SETTINGS — and
+      // Node never emits one; its absence is a first-order akamai h2
+      // fingerprint tell (`|00|` vs Chrome's `|15663105|`). Local window
+      // is absolute: default 65535 + the Chrome increment.
+      try { s.setLocalWindowSize(65535 + 15663105); } catch {}
     });
       return s;
     })();
@@ -407,8 +446,11 @@ export class GateMitm {
     const hdrs = { ':method': req.method,
       ':authority': host + (port === 443 ? '' : ':' + port),
       ':scheme': 'https', ':path': req.url };
+    const fwd = [];
     for (const [k, v] of Object.entries(req.headers))
-      if (!k.startsWith(':') && !DROP_REQ.has(k)) hdrs[k] = v;
+      if (!k.startsWith(':') && !DROP_REQ.has(k)) fwd.push([k, v]);
+    fwd.sort((a, b) => (H_RANK[a[0]] ?? 150) - (H_RANK[b[0]] ?? 150));
+    for (const [k, v] of fwd) hdrs[k] = v;
     const up = sess.request(hdrs);
     up.on('response', h => {
       // 'response' can re-fire (1xx, trailers racing the error path) and a
