@@ -80,7 +80,7 @@ async function publicAddr(host) {
   try {
     const addrs = await dns.lookup(h, { all: true });
     if (!addrs.length || addrs.some(a => isPrivateHost(a.address))) return null;
-    return addrs[0].address;
+    return routableAddrs(addrs.map(a => a.address))[0] || null;
   } catch { return null; } // fail-closed: unresolvable is unfetchable anyway
 }
 
@@ -93,6 +93,25 @@ function cfEmbeddedV4(v6) {
   if (!m) return null;
   const h = m[1] + m[2];
   return [0, 2, 4, 6].map(i => parseInt(h.slice(i, i + 2), 16)).join('.');
+}
+
+// No internet-v6 route → public AAAA answers are dead candidates: every
+// dial to one burns the whole attempt budget on ENETUNREACH. This box's
+// only v6 is the yak0 ULA (mesh-scoped) plus link-local — and the ::/0
+// entries in /proc/net/ipv6_route bound to 'lo' are the kernel's
+// unreachable fallback, not reachability. A default route on a non-lo
+// iface is the honest signal, detected once at module load.
+const _v6routable = (() => {
+  try {
+    return readFileSync('/proc/net/ipv6_route', 'utf8').split('\n')
+      .some(l => l.startsWith('00000000000000000000000000000000 00')
+                 && !l.trimEnd().endsWith(' lo'));
+  } catch { return true; }   // can't inspect → assume routed
+})();
+// Candidates in this box's real dial order: unroutable v6 dropped so no
+// leg burns budget on guaranteed-dead addresses.
+function routableAddrs(addrs) {
+  return _v6routable ? addrs : addrs.filter(a => !a.includes(':'));
 }
 
 // Same classification as publicAddr, but returns the full candidate list so
@@ -131,9 +150,9 @@ async function publicAddrsResolve(h) {
     const list = addrs.map(a => a.address);
     if (list.every(a => a.includes(':'))) {
       const v4 = list.map(cfEmbeddedV4).filter(Boolean);
-      return [...list, ...v4]; // real v6 first; embedded v4 as fallback
+      return routableAddrs([...list, ...v4]);
     }
-    return list;
+    return routableAddrs(list);
   } catch { return []; } // fail-closed: unresolvable is unfetchable anyway
 }
 

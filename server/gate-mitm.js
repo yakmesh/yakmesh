@@ -128,6 +128,10 @@ export class GateMitm {
       // attachment.outlook.live.net carry auth-scoped item/attachment
       // content (OWA GetFileAttachment redirects there); leaving them
       // MITM'd split the fingerprint again → "can't be displayed".
+      // outlook.com/cloud.microsoft are the Monarch API + identity statics
+      // planes (autodiscover.*, microsoftonline-p.com) — same perimeter.
+      + 'outlook.com,cloud.microsoft,microsoftonline-p.com,'
+      + 'msftidentity.com,msidentity.com,'
       + 'discord.com,discord.gg,'
       // google perimeter: gmail "account temporarily unavailable" was the
       // same class of refusal as outlook's StartupData 401 — google's risk
@@ -197,12 +201,15 @@ export class GateMitm {
         if (up.yakPreTLS) ready(); else up.on('secureConnect', ready);
         up.on('error', drop); sock.on('error', drop);
       };
+      const legacy = () => this._firstReachable(addrs, port)
+        .then(a => attach(tls.connect({
+          host: a || addrs[0], port, servername: host })));
       if (this._utls)
-        this._upSock(addrs[0], port, host, 'h1').then(attach,
+        this._upSock(addrs, port, host, 'h1').then(attach,
           e => { console.warn('[gate-mitm] ws ' + e.message + ' — legacy TLS');
-                 attach(tls.connect({ host: addrs[0], port, servername: host })); });
+                 legacy(); });
       else
-        attach(tls.connect({ host: addrs[0], port, servername: host }));
+        legacy();
     });
     this._inner2 = http2.createServer((req, res) => this._relay(req, res));
   }
@@ -321,37 +328,65 @@ export class GateMitm {
   // BEFORE the socket is handed to http2 — the response line is gate-shim
   // framing, not protocol bytes. alpnProtocol is transplanted so the
   // skip-learn check in 'connect' below keeps working.
-  async _upSock(addr, port, host, alpn) {
+  // Candidates walk in order — a dead first answer (unroutable v6 that
+  // slipped the resolver filter, a blackholed v4) advances instead of
+  // hanging the leg; same contract as the tunnel's _dialThru.
+  async _upSock(addrs, port, host, alpn) {
     if (!this._utls) return null;
     const [sh, sp] = this._utls.split(':');
-    const sock = net.connect(+sp || 3093, sh || '127.0.0.1');
-    await once(sock, 'connect');
-    // Optional ALPN pin — the WS-upgrade leg must ride h1 upstream;
-    // Chrome's hello would negotiate h2 and raw h1 bytes hang.
-    sock.write(`CONNECT ${addr} ${port} ${host}${alpn ? ' ' + alpn : ''}\n`);
-    const line = await new Promise((res, rej) => {
-      const bufs = [];
-      const onData = d => {
-        bufs.push(d);
-        const t = Buffer.concat(bufs);
-        const i = t.indexOf(0x0a);
-        if (i < 0) return;
-        sock.pause(); sock.removeListener('data', onData);
-        sock.removeListener('error', onErr);
-        const rest = t.slice(i + 1);
-        if (rest.length) sock.unshift(rest);
-        res(t.slice(0, i).toString().trim());
-      };
-      const onErr = e => { sock.removeListener('data', onData); rej(e); };
-      sock.on('data', onData); sock.once('error', onErr);
-    });
-    if (!line.startsWith('OK ')) {
-      try { sock.destroy(); } catch {}
-      throw new Error('yaktls: ' + line);
+    let lastErr;
+    for (const addr of addrs) {
+      try {
+        const sock = net.connect(+sp || 3093, sh || '127.0.0.1');
+        sock.setTimeout(10000, () => sock.destroy(new Error('yaktls timeout')));
+        await once(sock, 'connect');
+        // Optional ALPN pin — the WS-upgrade leg must ride h1 upstream;
+        // Chrome's hello would negotiate h2 and raw h1 bytes hang.
+        sock.write(`CONNECT ${addr} ${port} ${host}${alpn ? ' ' + alpn : ''}\n`);
+        const line = await new Promise((res, rej) => {
+          const bufs = [];
+          const onData = d => {
+            bufs.push(d);
+            const t = Buffer.concat(bufs);
+            const i = t.indexOf(0x0a);
+            if (i < 0) return;
+            sock.pause(); sock.removeListener('data', onData);
+            sock.removeListener('error', onErr);
+            const rest = t.slice(i + 1);
+            if (rest.length) sock.unshift(rest);
+            res(t.slice(0, i).toString().trim());
+          };
+          const onErr = e => { sock.removeListener('data', onData); rej(e); };
+          sock.on('data', onData); sock.once('error', onErr);
+        });
+        if (!line.startsWith('OK ')) {
+          try { sock.destroy(); } catch {}
+          throw new Error('yaktls: ' + line);
+        }
+        sock.setTimeout(0);
+        sock.alpnProtocol = line.slice(3).trim() || 'none';
+        sock.yakPreTLS = true;
+        return sock;
+      } catch (e) { lastErr = e; }
     }
-    sock.alpnProtocol = line.slice(3).trim() || 'none';
-    sock.yakPreTLS = true;
-    return sock;
+    throw lastErr || new Error('yaktls: no candidates');
+  }
+
+  // TCP reachability probe for legs that can't walk candidates async —
+  // http2's createConnection is synchronous, so the winner is picked
+  // before it runs. A dead candidate costs ~RTT, not a hang.
+  _firstReachable(addrs, port) {
+    return new Promise(resolve => {
+      let i = 0;
+      const step = () => {
+        if (i >= addrs.length) return resolve(null);
+        const addr = addrs[i++];
+        const s = net.connect(port, addr, () => { s.destroy(); resolve(addr); });
+        s.setTimeout(5000, () => { s.destroy(); step(); });
+        s.once('error', () => step());
+      };
+      step();
+    });
   }
 
   async _session(host, port, addrs) {
@@ -363,11 +398,16 @@ export class GateMitm {
       // offloaded leg first; a dead shim degrades to the legacy ClientHello
       // rather than blackholing the host.
       const sock = this._utls
-        ? await this._upSock(addrs[0], port, host).catch(e => {
+        ? await this._upSock(addrs, port, host).catch(e => {
             console.warn('[gate-mitm] ' + e.message + ' — legacy TLS for ' + host);
             return null;
           })
         : null;
+      // createConnection is synchronous — it can't walk candidates. Probe
+      // TCP reachability up front; a dead first answer would otherwise
+      // stall this session behind the kernel's retry patience.
+      const legacyAddr = sock ? null
+        : (await this._firstReachable(addrs, port)) || addrs[0];
       s = http2.connect(`https://${host}:${port}`, {
       // Chrome-shaped h2 SETTINGS — the frame itself is a fingerprint.
       // ENABLE_PUSH intentionally absent: Chrome stopped sending setting 2
@@ -387,7 +427,7 @@ export class GateMitm {
         setImmediate(() => sock.emit('secureConnect'));
         return sock;
       })() : tls.connect({
-        host: addrs[0], port, servername: host, ALPNProtocols: ['h2'],
+        host: legacyAddr, port, servername: host, ALPNProtocols: ['h2'],
         minVersion: 'TLSv1.2',
         ciphers: 'TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384'
           + ':TLS_CHACHA20_POLY1305_SHA256'
