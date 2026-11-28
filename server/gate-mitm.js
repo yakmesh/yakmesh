@@ -123,7 +123,11 @@ export class GateMitm {
     // discordapp.*) stay MITM'd — no auth rides them.
     this.skip = new Set('live.com,microsoftonline.com,windows.net,'
       + 'microsoft.com,live-int.com,msauth.net,msftauth.net,'
-      + 'office.com,office365.com,'
+      + 'office.com,office365.com,office.net,live.net,'
+      // office.net/live.net are NOT pure CDN — attachments.office.net and
+      // attachment.outlook.live.net carry auth-scoped item/attachment
+      // content (OWA GetFileAttachment redirects there); leaving them
+      // MITM'd split the fingerprint again → "can't be displayed".
       + 'discord.com,discord.gg,'
       // google perimeter: gmail "account temporarily unavailable" was the
       // same class of refusal as outlook's StartupData 401 — google's risk
