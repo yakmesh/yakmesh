@@ -373,6 +373,8 @@ export class Sangha extends EventEmitter {
   #timeSource;
   #state;
   #lastCirculation;
+  #lastTickAt;
+  #starved;
   #circulationInterval;
   #circulationIntervalMs;
   #started;
@@ -387,6 +389,8 @@ export class Sangha extends EventEmitter {
     this.#timeSource = null;
     this.#state = new Trit(NEUTRAL);
     this.#lastCirculation = 0;
+    this.#lastTickAt = 0;
+    this.#starved = false;
     this.#circulationInterval = null;
     this.#circulationIntervalMs = 5000;
     this.#started = false;
@@ -592,22 +596,34 @@ export class Sangha extends EventEmitter {
 
     log.debug(`Antibody ${antibody.id} starting circulation`);
 
+    // Circulation starvation — the only liveness signal this loop can
+    // honestly measure. component.lastAttestation is stamped BY this
+    // loop on every visit, so a per-component "age" can only ever equal
+    // the inter-tick gap: a single late tick flags every component
+    // identically (1586 self-triggered alert storms in one run), and a
+    // genuinely hung component already surfaces as STATE_UNAVAILABLE via
+    // getState(). Measure the tick gap once: >4 intervals late is real
+    // event-loop starvation — fire ONE anomaly and latch until the
+    // schedule recovers (<=2 intervals) instead of storming per tick.
+    const tickGap = this.#lastTickAt > 0 ? timestamp - this.#lastTickAt : 0;
+    if (tickGap > this.#circulationIntervalMs * 4) {
+      if (!this.#starved) {
+        this.#starved = true;
+        antibody.recordAnomaly('sangha', 'STALE_ATTESTATION', {
+          gapMs: tickGap,
+          thresholdMs: this.#circulationIntervalMs * 4,
+          ticksMissed: Math.max(1, Math.round(tickGap / this.#circulationIntervalMs) - 1),
+        });
+      }
+    } else if (tickGap <= this.#circulationIntervalMs * 2) {
+      this.#starved = false;
+    }
+    this.#lastTickAt = timestamp;
+
     for (const [componentId, component] of this.#components) {
       try {
         const state = await component.getState();
         antibody.visit(componentId, state, timestamp);
-
-        // Check attestation age - use 2x circulation interval as threshold
-        // (ATTESTATION_VALIDITY is for message expiry, not component liveness)
-        const age = timestamp - component.lastAttestation;
-        const maxAge = this.#circulationIntervalMs * 2;
-
-        if (component.lastAttestation > 0 && age > maxAge) {
-          antibody.recordAnomaly(componentId, 'STALE_ATTESTATION', {
-            age,
-            maxAge,
-          });
-        }
 
         component.lastAttestation = timestamp;
       } catch (e) {
