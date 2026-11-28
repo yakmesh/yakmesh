@@ -32,6 +32,8 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import tls from 'node:tls';
+import net from 'node:net';
+import { once } from 'node:events';
 import http from 'node:http';
 import http2 from 'node:http2';
 import { fileURLToPath } from 'node:url';
@@ -74,6 +76,14 @@ export class GateMitm {
     this._ca = null;
     this._ctx = new Map();      // host -> SecureContext (minted cert)
     this._sess = new Map();     // origin key -> http2.ClientHttp2Session
+    this._pend = new Map();     // origin key -> in-flight session Promise
+    // Upstream TLS offload: yaktls (native/yaktls) is a loopback dialer that
+    // terminates upstream TLS with a uTLS Chrome parrot — Node's OpenSSL
+    // ClientHello is JA3/JA4-distinguishable from every real browser and
+    // challenge platforms score it bot-tier (auth.hostinger.com logins
+    // died here). YAKGATE_UTLS=host:port enables it; absent, the legacy
+    // tls.connect leg below is used (shared hosting has no Go runtime).
+    this._utls = (process.env.YAKGATE_UTLS || '').trim() || null;
     // Hosts that fingerprint-gate the h2 edge — Microsoft refuses our
     // ClientHello on the login plane (ALPN absent → protocol error).
     // MITM there can only fail closed; the raw tunnel keeps the hop
@@ -105,32 +115,50 @@ export class GateMitm {
       const addrs = req.socket.yakAddrs || [];
       if (!host || host.toLowerCase() !== req.socket.yakHost || !addrs.length)
         { try { sock.destroy(); } catch {} return; }
-      const up = tls.connect({ host: addrs[0], port, servername: host });
-      const drop = () => { try { sock.destroy(); } catch {}; try { up.destroy(); } catch {} };
-      up.on('secureConnect', () => {
-        const lines = [`${req.method} ${req.url} HTTP/1.1`];
-        for (let i = 0; i < req.rawHeaders.length; i += 2)
-          lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
-        up.write(lines.join('\r\n') + '\r\n\r\n');
-        let done = false; const buf = [];
-        const onHead = (c) => {
-          buf.push(c);
-          const t = Buffer.concat(buf);
-          const eoh = t.indexOf('\r\n\r\n');
-          if (eoh < 0) return;
-          up.removeListener('data', onHead);
-          if (done) return; done = true;
-          // pass the upgrade response through verbatim (101 or refusal —
-          // honesty beats a hand-built 101 that lies about the outcome)
-          sock.write(t.slice(0, eoh + 4));
-          const rest = t.slice(eoh + 4);
-          if (rest.length) up.unshift(rest);
-          if (head?.length) up.write(head);
-          sock.pipe(up); up.pipe(sock);
+      // upstream leg: same fingerprint logic as _session — yaktls when
+      // configured (Turnstile's proof channel rides this exact leg),
+      // legacy tls.connect otherwise.
+      const attach = up => {
+        const drop = () => { try { sock.destroy(); } catch {}; try { up.destroy(); } catch {} };
+        const ready = () => {
+          const lines = [`${req.method} ${req.url} HTTP/1.1`];
+          for (let i = 0; i < req.rawHeaders.length; i += 2)
+            lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+          up.write(lines.join('\r\n') + '\r\n\r\n');
+          let done = false; const buf = [];
+          const onHead = (c) => {
+            buf.push(c);
+            const t = Buffer.concat(buf);
+            const eoh = t.indexOf('\r\n\r\n');
+            if (eoh < 0) return;
+            up.removeListener('data', onHead);
+            if (done) return; done = true;
+            // pass the upgrade response through verbatim (101 or refusal —
+            // honesty beats a hand-built 101 that lies about the outcome)
+            sock.write(t.slice(0, eoh + 4));
+            const rest = t.slice(eoh + 4);
+            if (rest.length) up.unshift(rest);
+            if (head?.length) up.write(head);
+            sock.pipe(up); up.pipe(sock);
+          };
+          up.on('data', onHead);
+          // _upSock pauses the socket after the CONNECT handshake (keeps
+          // pipelined bytes buffered for the h2 path's unshift). The raw
+          // h1 leg must resume it or onHead never sees the response —
+          // Discord's 101 sat buffered while the browser hung.
+          up.resume();
         };
-        up.on('data', onHead);
-      });
-      up.on('error', drop); sock.on('error', drop);
+        // a yaktls socket is already TLS-terminated — no secureConnect
+        // will ever fire; the h1 request can be written immediately.
+        if (up.yakPreTLS) ready(); else up.on('secureConnect', ready);
+        up.on('error', drop); sock.on('error', drop);
+      };
+      if (this._utls)
+        this._upSock(addrs[0], port, host, 'h1').then(attach,
+          e => { console.warn('[gate-mitm] ws ' + e.message + ' — legacy TLS');
+                 attach(tls.connect({ host: addrs[0], port, servername: host })); });
+      else
+        attach(tls.connect({ host: addrs[0], port, servername: host }));
     });
     this._inner2 = http2.createServer((req, res) => this._relay(req, res));
   }
@@ -245,11 +273,58 @@ export class GateMitm {
 
   // ---- upstream: our TLS, our h2 ------------------------------------------
 
-  _session(host, port, addrs) {
+  // Dial upstream. yaktls path: CONNECT handshake consumes the status line
+  // BEFORE the socket is handed to http2 — the response line is gate-shim
+  // framing, not protocol bytes. alpnProtocol is transplanted so the
+  // skip-learn check in 'connect' below keeps working.
+  async _upSock(addr, port, host, alpn) {
+    if (!this._utls) return null;
+    const [sh, sp] = this._utls.split(':');
+    const sock = net.connect(+sp || 3093, sh || '127.0.0.1');
+    await once(sock, 'connect');
+    // Optional ALPN pin — the WS-upgrade leg must ride h1 upstream;
+    // Chrome's hello would negotiate h2 and raw h1 bytes hang.
+    sock.write(`CONNECT ${addr} ${port} ${host}${alpn ? ' ' + alpn : ''}\n`);
+    const line = await new Promise((res, rej) => {
+      const bufs = [];
+      const onData = d => {
+        bufs.push(d);
+        const t = Buffer.concat(bufs);
+        const i = t.indexOf(0x0a);
+        if (i < 0) return;
+        sock.pause(); sock.removeListener('data', onData);
+        sock.removeListener('error', onErr);
+        const rest = t.slice(i + 1);
+        if (rest.length) sock.unshift(rest);
+        res(t.slice(0, i).toString().trim());
+      };
+      const onErr = e => { sock.removeListener('data', onData); rej(e); };
+      sock.on('data', onData); sock.once('error', onErr);
+    });
+    if (!line.startsWith('OK ')) {
+      try { sock.destroy(); } catch {}
+      throw new Error('yaktls: ' + line);
+    }
+    sock.alpnProtocol = line.slice(3).trim() || 'none';
+    sock.yakPreTLS = true;
+    return sock;
+  }
+
+  async _session(host, port, addrs) {
     const key = host + ':' + port;
     let s = this._sess.get(key);
     if (s && !s.destroyed && !s.closed) return s;
-    s = http2.connect(`https://${host}:${port}`, {
+    if (this._pend.has(key)) return this._pend.get(key);
+    const mk = (async () => {
+      // offloaded leg first; a dead shim degrades to the legacy ClientHello
+      // rather than blackholing the host.
+      const sock = this._utls
+        ? await this._upSock(addrs[0], port, host).catch(e => {
+            console.warn('[gate-mitm] ' + e.message + ' — legacy TLS for ' + host);
+            return null;
+          })
+        : null;
+      s = http2.connect(`https://${host}:${port}`, {
       // Chrome-shaped h2 SETTINGS — the frame itself is a fingerprint.
       settings: {
         headerTableSize: 65536,
@@ -261,7 +336,11 @@ export class GateMitm {
       // connect to the CONNECT-time vetted addr — re-resolving here would
       // reopen the rebind window publicAddrs closed. ClientHello shaped to
       // a mainstream browser's form: cipher order, sigalgs, groups.
-      createConnection: () => tls.connect({
+      createConnection: () => sock ? (() => {
+        // already handshaked — satisfy http2's transport-expectation event.
+        setImmediate(() => sock.emit('secureConnect'));
+        return sock;
+      })() : tls.connect({
         host: addrs[0], port, servername: host, ALPNProtocols: ['h2'],
         minVersion: 'TLSv1.2',
         ciphers: 'TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384'
@@ -291,11 +370,15 @@ export class GateMitm {
         try { s.destroy(); } catch {}
       }
     });
-    this._sess.set(key, s);
-    return s;
+      return s;
+    })();
+    this._pend.set(key, mk);
+    mk.then(v => { this._pend.delete(key); this._sess.set(key, v); },
+            () => this._pend.delete(key));
+    return mk;
   }
 
-  _relay(req, res) {
+  async _relay(req, res) {
     // compat mode: h1 requests expose host/url; h2 requests expose
     // :authority/:path pseudo-headers — normalize both.
     const host = String(req.headers.host || req.headers[':authority'] || '')
@@ -304,12 +387,16 @@ export class GateMitm {
     // SSRF-vetted — refuse it rather than smuggle it upstream.
     if (!host || host.toLowerCase() !== req.socket.yakHost)
       { res.writeHead(400); res.end(); return; }
-    const sess = this._session(host, req.socket.yakPort || 443,
-                               req.socket.yakAddrs || []);
     const port = req.socket.yakPort || 443;
-    const hdrs = { ':method': req.method, ':path': req.url,
-      ':scheme': 'https',
-      ':authority': host + (port === 443 ? '' : ':' + port) };
+    const sess = await this._session(host, port,
+                                     req.socket.yakAddrs || [])
+      .catch(() => null);
+    if (!sess) { try { res.writeHead(502); res.end(); } catch {} return; }
+    // Chrome h2 pseudo-header order — :authority precedes :scheme/:path;
+    // insertion order is what hits the wire (akamai h2 fingerprint element).
+    const hdrs = { ':method': req.method,
+      ':authority': host + (port === 443 ? '' : ':' + port),
+      ':scheme': 'https', ':path': req.url };
     for (const [k, v] of Object.entries(req.headers))
       if (!k.startsWith(':') && !DROP_REQ.has(k)) hdrs[k] = v;
     const up = sess.request(hdrs);
@@ -332,6 +419,7 @@ export class GateMitm {
   }
 
   summary() {
-    return { enabled: this.enabled, mode: this.all ? 'all' : [...this.hosts].join(',') };
+    return { enabled: this.enabled, mode: this.all ? 'all' : [...this.hosts].join(','),
+             utls: this._utls || false };
   }
 }
