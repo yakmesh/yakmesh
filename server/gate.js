@@ -270,8 +270,13 @@ export class YakGate {
       const upstream = net.connect(port, addrs[idx++], () => {
         upstream.removeListener('error', preErr);
         upstream.removeListener('timeout', preErr);
-        upstream.setTimeout(120000, () => upstream.destroy());
+        // the idle reaper must take BOTH ends — destroying only upstream
+        // leaves a zombie client socket (pipe forwards 'end', not 'close'):
+        // the client hangs on a dead h2 conn instead of reconnecting.
+        // 10min covers true orphans; normal teardown rides 'close'.
+        upstream.setTimeout(600000, () => { upstream.destroy(); clientSock.destroy(); });
         upstream.on('error', () => { upstream.destroy(); clientSock.destroy(); });
+        clientSock.on('close', () => upstream.destroy());
         onReady(upstream);
       });
       // a blackholed candidate never emits 'error' — SYN retries run to the
