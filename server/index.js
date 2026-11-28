@@ -3525,33 +3525,75 @@ export class YakmeshNode {
     // lifeline dialed so the dual-wire shape always converges.
     this._overlayDialAt = new Map();   // nodeId -> last overlay dial ms
     this._lifelineDialAt = new Map();  // nodeId -> last lifeline dial ms
+    // Unreachable-peer backoff — a downed peer fails every dial the same
+    // way, so consecutive failures stretch the retry 60s -> 2m -> 4m ->
+    // ... capped at 15m instead of the flat sweep cadence forever.
+    // Entries outlive the peer's registration: a flapping peer keeps its
+    // backoff across disconnect/re-register cycles. A resolved dial (or
+    // the wire appearing by other means) clears it.
+    this._wireBack = new Map();        // `${nodeId}|${wire}` -> {fails,nextAt}
+    const wireGate = (nodeId, wire) => {
+      const st = this._wireBack.get(`${nodeId}|${wire}`);
+      return !st || Date.now() >= st.nextAt;
+    };
+    const wireFail = (nodeId, wire) => {
+      const k = `${nodeId}|${wire}`;
+      const st = this._wireBack.get(k) || { fails: 0, nextAt: 0 };
+      st.fails++;
+      st.nextAt = Date.now() +
+        Math.min(60_000 * 2 ** Math.min(st.fails - 1, 8), 900_000);
+      this._wireBack.set(k, st);
+      return st;
+    };
+    const wireOk = (nodeId, wire) => this._wireBack.delete(`${nodeId}|${wire}`);
     const tryOverlayDial = (nodeId) => {
       const peer = this.mesh.peers.get(nodeId);
-      if (!peer || peer.wsVia === 'tun') return;
+      if (!peer) return;
+      if (peer.wsVia === 'tun') { wireOk(nodeId, 'overlay'); return; }
       const last = this._overlayDialAt.get(nodeId) || 0;
-      if (Date.now() - last < 60_000) return;
+      if (Date.now() - last < 60_000 || !wireGate(nodeId, 'overlay')) return;
       const ep = this.yakTun.overlayEndpointFor(nodeId);
       if (!ep) return;
       this._overlayDialAt.set(nodeId, Date.now());
       log.info('YAK-TUN: wire B proven — dialing overlay', { peer: peerTag(nodeId), ep });
-      this.mesh.connect(ep, nodeId).catch((err) => {
-        log.warn('YAK-TUN: overlay dial failed', { peer: peerTag(nodeId), ep, error: err.message });
-      });
+      this.mesh.connect(ep, nodeId)
+        .then(() => wireOk(nodeId, 'overlay'))
+        .catch((err) => {
+          // in-flight/self-dial rejects are races, not unreachability
+          if (/in flight|self-dial/.test(err.message)) return;
+          const st = wireFail(nodeId, 'overlay');
+          if (st.fails <= 3 || st.fails % 10 === 0) {
+            log.warn('YAK-TUN: overlay dial failed', { peer: peerTag(nodeId), ep, error: err.message, fails: st.fails });
+          }
+        });
     };
     const tryLifelineDial = (nodeId) => {
       const peer = this.mesh.peers.get(nodeId);
-      if (!peer || peer.wsVia !== 'tun' || peer.lifelineWs || !peer.endpoint) return;
+      if (!peer || peer.wsVia !== 'tun' || !peer.endpoint) return;
+      if (peer.lifelineWs) { wireOk(nodeId, 'lifeline'); return; }
       const h = peer.endpoint.match(/^wss?:\/\/\[?([^\]:\/]+)/)?.[1];
       if (h && (MeshNetwork._isTunnelIp(h) || MeshNetwork._isLoopbackHost(h))) return; // not a real endpoint
       const last = this._lifelineDialAt.get(nodeId) || 0;
-      if (Date.now() - last < 60_000) return;
+      if (Date.now() - last < 60_000 || !wireGate(nodeId, 'lifeline')) return;
       this._lifelineDialAt.set(nodeId, Date.now());
       log.info('YAK-TUN: tun primary — establishing LAN lifeline', {
         peer: peerTag(nodeId), endpoint: peer.endpoint,
       });
-      this.mesh.connect(peer.endpoint, nodeId, { direct: true }).catch((err) => {
-        log.warn('YAK-TUN: lifeline dial failed', { peer: peerTag(nodeId), error: err.message });
-      });
+      this.mesh.connect(peer.endpoint, nodeId, { direct: true })
+        .then(() => wireOk(nodeId, 'lifeline'))
+        .catch((err) => {
+          if (/in flight|self-dial/.test(err.message)) return;
+          const st = wireFail(nodeId, 'lifeline');
+          // First failures warn; a long-dead peer then only logs every
+          // 10th dial so it stays visible without flooding the journal
+          if (st.fails <= 3 || st.fails % 10 === 0) {
+            log.warn('YAK-TUN: lifeline dial failed', {
+              peer: peerTag(nodeId), error: err.message,
+              fails: st.fails,
+              retryMs: Math.min(60_000 * 2 ** Math.min(st.fails - 1, 8), 900_000),
+            });
+          }
+        });
     };
     this.yakTun.onWireBUp = tryOverlayDial;
     // Wire B died — the overlay TCP riding it stalls until TCP timeout.
