@@ -90,8 +90,18 @@ export class GateMitm {
     // honest AND keeps auth traffic end-to-end — never terminate a
     // login plane. Env-tunable: YAKGATE_MITM_SKIP=host,host — and
     // auto-learned at session connect when h2 is refused.
-    this.skip = new Set('login.microsoftonline.com,login.live.com,'
-      + 'login.microsoft.com,login.windows.net,login.live-int.com'
+    // 2026-11-28: skips widened from bare login hosts to the whole
+    // service domains. A token issued over the raw-tunnel client
+    // fingerprint was being consumed on the MITM'd app planes
+    // (outlook.live.com, discord.com) — Outlook StartupData 401'd
+    // (BootResult: fail) and the auth redirect looped forever.
+    // Cookies/session tokens are domain-scoped, so the whole domain
+    // keeps one fingerprint end-to-end. Public CDNs (office.net,
+    // discordapp.*) stay MITM'd — no auth rides them.
+    this.skip = new Set('live.com,microsoftonline.com,windows.net,'
+      + 'microsoft.com,live-int.com,msauth.net,msftauth.net,'
+      + 'office.com,office365.com,'
+      + 'discord.com,discord.gg'
       .split(','));
     for (const h of (process.env.YAKGATE_MITM_SKIP || '').split(',')) {
       const t = h.trim().toLowerCase(); if (t) this.skip.add(t);
