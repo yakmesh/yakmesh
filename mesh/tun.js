@@ -77,7 +77,7 @@ export class YakTun {
         return `10.199.${hash[0]}.${hash[1]}`;
     }
 
-    /** Deterministic virtual IPv6 (ULA fd99:199::/48). */
+    /** Deterministic virtual IPv6 (ULA fd99:199::/32). */
     static vIp6For(nodeId) {
         const hash = crypto.createHash('sha256').update(String(nodeId)).digest();
         return `fd99:199:${hash[0].toString(16).padStart(2,"0")}${hash[1].toString(16).padStart(2,"0")}:${hash[2].toString(16).padStart(2,"0")}${hash[3].toString(16).padStart(2,"0")}::1`;
@@ -730,9 +730,9 @@ export class YakTun {
             await bind(`sudo -n ip link set dev ${this.iface} up`);
             // Mesh-subnet on-link guard: redundant under the managed /16
             // but repairs hand-provisioned /32 layouts (the tester
-            // workaround). v6 symmetric under fd99:199::/48.
+            // workaround). v6 symmetric under fd99:199::/32.
             await bind(`sudo -n ip route replace 10.199.0.0/16 dev ${this.iface}`);
-            await bind(`sudo -n ip -6 route replace fd99:199::/48 dev ${this.iface}`);
+            await bind(`sudo -n ip -6 route replace fd99:199::/32 dev ${this.iface}`);
             bound = await hasVip();
         }
         if (!bound) {

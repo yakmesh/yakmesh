@@ -144,6 +144,13 @@ export class GateMitm {
     for (const h of (process.env.YAKGATE_MITM_SKIP || '').split(',')) {
       const t = h.trim().toLowerCase(); if (t) this.skip.add(t);
     }
+    // explicit-host unskip — beats suffix skips. YAKGATE_MITM_UNSKIP=
+    // outlook.live.com forces exactly that host through the MITM leg
+    // (debug captures: full client wire incl Cookie, decrypted in-process).
+    this.unskip = new Set(
+      (process.env.YAKGATE_MITM_UNSKIP || '').split(',')
+        .map(s => s.trim().toLowerCase()).filter(Boolean));
+    this.dump = process.env.YAKGATE_MITM_DUMP || '';
     // two inner servers, the TLSSocket routed by negotiated ALPN.
     // libsoup advertises h2-ONLY through SOCKS tunnels — an h1-only ALPN
     // list sends every client to the raw-tunnel fallback (client
@@ -219,6 +226,7 @@ export class GateMitm {
   shouldMitm(host) {
     if (!this.enabled || !host) return false;
     host = host.toLowerCase();
+    if (this.unskip.has(host)) return true;
     for (const h of this.skip)
       if (host === h || host.endsWith('.' + h)) return false;
     if (this.all) return true;
@@ -481,6 +489,37 @@ export class GateMitm {
     if (!host || host.toLowerCase() !== req.socket.yakHost)
       { res.writeHead(400); res.end(); return; }
     const port = req.socket.yakPort || 443;
+    const dumpReq = this.dump && this.dump.split(',')
+      .some(d => d && req.url.includes(d));
+    if (dumpReq) {
+      const hs = Object.entries(req.headers).map(([k, v]) => {
+        const s = /authorization|cookie|canary|token/i.test(k);
+        const vs = String(v);
+        // super-properties/fingerprint aren't secrets — full value, and
+        // decode super-props in-line so device fields are readable.
+        if (k === 'x-super-properties') {
+          let dec = vs;
+          try { dec = Buffer.from(vs, 'base64').toString('utf8'); } catch {}
+          return k + '=' + dec.slice(0, 600);
+        }
+        return k + '=' + (s ? '[' + vs.length + 'B]' : vs.slice(0, 120));
+      }).join(' | ');
+      let bodyN = 0, bodyB = [];
+      req.on('data', c => { bodyN += c.length;
+        if (Buffer.concat(bodyB).length < 4096) bodyB.push(c); });
+      req.on('end', () => {
+        // body shape only — credential values masked to lengths.
+        let shape = '';
+        try {
+          const j = JSON.parse(Buffer.concat(bodyB).toString('utf8'));
+          shape = ' {' + Object.entries(j).map(([k, v]) =>
+            k + '=' + (typeof v === 'string' ? v.length + 'c' : JSON.stringify(v)))
+            .join(',') + '}';
+        } catch {}
+        console.error('YMITM_REQ %s %s %s body=%dB%s :: %s',
+          req.method, host, req.url.slice(0, 120), bodyN, shape, hs);
+      });
+    }
     const sess = await this._session(host, port,
                                      req.socket.yakAddrs || [])
       .catch(() => null);
@@ -496,12 +535,31 @@ export class GateMitm {
     fwd.sort((a, b) => (H_RANK[a[0]] ?? 150) - (H_RANK[b[0]] ?? 150));
     for (const [k, v] of fwd) hdrs[k] = v;
     const up = sess.request(hdrs);
+    if (dumpReq) {
+      let chunks = [], nch = 0;
+      up.on('data', c => { nch++; if (Buffer.concat(chunks).length < 8192)
+        chunks.push(c); });
+      up.on('close', () => {
+        let rb = Buffer.concat(chunks);
+        console.error('YMITM_BODY %s %s nch=%d len=%d head=%s b64=%s',
+          req.method, req.url.slice(0, 80), nch, rb.length,
+          rb.subarray(0, 8).toString('hex'),
+          rb.subarray(0, 3072).toString('base64'));
+      });
+    }
     up.on('response', h => {
       // 'response' can re-fire (1xx, trailers racing the error path) and a
       // second writeHead is an uncaught throw that takes the whole node down.
       if (res.destroyed || res.headersSent || res.writableEnded) return;
       const st = h[':status'];
       if (st >= 100 && st < 200) return;   // informational — h1 has no home for it
+      if (dumpReq) {
+        const rh2 = Object.entries(h).map(([k, v]) =>
+          k + '=' + (/cookie|canary|token/i.test(k)
+            ? '[' + String(v).length + 'B]' : String(v).slice(0, 120))
+        ).join(' | ');
+        console.error('YMITM_RES %d :: %s', st, rh2);
+      }
       try {
         const rh = {};
         for (const k in h) if (!k.startsWith(':') && !DROP_RES.has(k)) rh[k] = h[k];
