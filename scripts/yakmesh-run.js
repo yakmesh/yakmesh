@@ -161,9 +161,24 @@ let bridgeChild = null;
 let bridgeRestarts = 0;
 let bridgeBin;           // undefined = unresolved, null = none found
 let bridgeWarned = false;
+let bridgeSpawnWarned = false;
+
+// Packaged layout (v3.5.16+): per-arch binaries ride the package under
+// vendor/pq-bridge/ — the platform/arch pair picks its file at resolve
+// time, so one zip serves every supported target.
+const VENDOR_BRIDGE = {
+  'linux-x64': 'vendor/pq-bridge/yakos-pq-bridge-linux-x64',
+  'linux-arm64': 'vendor/pq-bridge/yakos-pq-bridge-linux-arm64',
+  'win32-x64': 'vendor/pq-bridge/yakos-pq-bridge-win-x64.exe',
+  'darwin-arm64': 'vendor/pq-bridge/yakos-pq-bridge-darwin-arm64',
+};
 
 function resolveBridgeBin() {
   if (process.env.YAKOS_PQ_BRIDGE_BIN) return process.env.YAKOS_PQ_BRIDGE_BIN;
+  // 1. Packaged vendor binary for this platform/arch
+  const vendored = VENDOR_BRIDGE[`${process.platform}-${process.arch}`];
+  if (vendored && existsSync(join(ROOT, vendored))) return join(ROOT, vendored);
+  // 2. Legacy drop at install root
   const exe = process.platform === 'win32' ? 'yakos-pq-bridge.exe' : 'yakos-pq-bridge';
   const exact = join(ROOT, exe);
   if (existsSync(exact)) return exact;
@@ -194,8 +209,12 @@ function spawnBridge() {
   // raises 'error', not 'exit' — an unhandled 'error' event on a
   // ChildProcess THROWS and takes the whole supervisor down with it.
   child.on('error', (err) => {
-    console.error(`[yakmesh-run] pq-bridge spawn failed: ${err.message} — attestation idle`);
     if (bridgeChild === child) bridgeChild = null;
+    if (!bridgeSpawnWarned) {
+      bridgeSpawnWarned = true;
+      console.error(`[yakmesh-run] pq-bridge spawn failed: ${err.message} — ` +
+        `check exec bit on ${bridgeBin} (retries continue quietly)`);
+    }
     // Same backoff contract as exit — a fixed binary self-heals on retry.
     const delay = Math.min(60000, 2000 * 2 ** bridgeRestarts++);
     setTimeout(ensureBridge, delay);
@@ -229,6 +248,9 @@ async function ensureBridge() {
     }
     return;
   }
+  // Self-heal lost exec bits — file copies, archives, and ro-baselining can
+  // strip +x; the supervisor owns this binary's spawn so fix it ourselves.
+  try { chmodSync(bridgeBin, 0o755); } catch { }
   spawnBridge();
 }
 
