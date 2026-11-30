@@ -19,9 +19,10 @@
  *     the node onto a different network.
  */
 
-import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, copyFileSync, readdirSync, unlinkSync, renameSync, chmodSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, copyFileSync, readdirSync, unlinkSync, renameSync, chmodSync, statSync, rmdirSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { join, dirname, relative } from 'node:path';
 
 export const EXCLUDE_DIRS = new Set(['data', 'node_modules', '.git', 'models']);
@@ -61,13 +62,13 @@ export function* zipEntries(buf) {
     const nameLen = buf.readUInt16LE(p + 28);
     const extraLen = buf.readUInt16LE(p + 30);
     const commentLen = buf.readUInt16LE(p + 32);
-    const extAttr = buf.readUInt32LE(p + 38);
+    const extAttrs = buf.readUInt32LE(p + 38);
     const localOff = buf.readUInt32LE(p + 42);
     const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8');
     // Unix mode rides the high 16 bits of external attributes when the zip
-    // was made on a unix host — needed to restore exec bits on vendored
-    // binaries (yakos-pq-bridge et al.) through the overlay.
-    const mode = extAttr >>> 16;
+    // was built on a unix host — executables must survive the overlay or
+    // the pq-bridge spawns EACCES (v3.5.12→v3.5.16 field failure).
+    const mode = (extAttrs >>> 16) & 0xffff;
 
     // Local header: name/extra lengths can differ — re-read them
     const lNameLen = buf.readUInt16LE(localOff + 26);
@@ -80,7 +81,7 @@ export function* zipEntries(buf) {
     else if (method === 8) data = inflateRawSync(comp);
     else throw new Error(`unsupported zip method ${method} for ${name}`);
 
-    yield { name, data, mode };
+    yield { name, data, mode: mode || undefined };
     p += 46 + nameLen + extraLen + commentLen;
   }
 }
@@ -113,7 +114,7 @@ export function zipStore(entries) {
   const parts = [];
   const central = [];
   let offset = 0;
-  for (const { name, data, mode = 0o644 } of entries) {
+  for (const { name, data, mode } of entries) {
     const nameBuf = Buffer.from(name, 'utf8');
     const crc = crc32(data);
     const local = Buffer.alloc(30);
@@ -132,7 +133,7 @@ export function zipStore(entries) {
 
     const cd = Buffer.alloc(46);
     cd.writeUInt32LE(0x02014b50, 0);
-    cd.writeUInt16LE((3 << 8) | 20, 4); // version made by: unix host, v2.0
+    cd.writeUInt16LE(20, 4);           // version made by
     cd.writeUInt16LE(20, 6);           // version needed
     cd.writeUInt16LE(0x0800, 8);       // UTF-8 flag
     cd.writeUInt16LE(0, 10);           // method: stored
@@ -142,7 +143,9 @@ export function zipStore(entries) {
     cd.writeUInt32LE(data.length, 20);
     cd.writeUInt32LE(data.length, 24);
     cd.writeUInt16LE(nameBuf.length, 28);
-    cd.writeUInt32LE((mode & 0xffff) << 16, 38); // external attrs: unix mode
+    // Carry the unix mode in external attrs (high 16 bits) so executables
+    // survive the tgz→zip normalization instead of dropping to 0644.
+    if (mode) cd.writeUInt32LE(((mode & 0xffff) << 16) >>> 0, 38);
     cd.writeUInt32LE(offset, 42);      // local header offset
     central.push(Buffer.concat([cd, nameBuf]));
     offset += 30 + nameBuf.length + data.length;
@@ -162,10 +165,26 @@ export function* walk(dir, base = dir) {
     const p = join(dir, e.name);
     const rel = relative(base, p).replace(/\\/g, '/');
     if (e.isDirectory()) {
-      if (EXCLUDE_DIRS.has(rel.split('/')[0])) continue;
+      if (EXCLUDE_DIRS.has(rel.split('/')[0])) {
+        // data/manifest.json is build metadata, not runtime state — it is
+        // the ONE file under an excluded dir that must ride the walk.
+        // Without it the CLI/tgz upgrade path silently dropped the new
+        // manifest: quarantine then diffed against the STALE one and
+        // removed live files (v3.5.12→v3.5.16 field failure), and the
+        // node booted into perpetual "upgrade detected".
+        if (rel === 'data') {
+          const m = join(p, 'manifest.json');
+          if (existsSync(m)) {
+            yield { abs: m, rel: 'data/manifest.json' };
+          }
+        }
+        continue;
+      }
       yield* walk(p, base);
     } else {
-      yield { abs: p, rel, mode: statSync(p).mode & 0o777 };
+      let mode;
+      try { mode = statSync(p).mode & 0xffff; } catch { }
+      yield { abs: p, rel, mode };
     }
   }
 }
@@ -197,40 +216,41 @@ export function* hashableFiles(dir, base = dir) {
   }
 }
 
-function quarantineLeftovers(root, dataDir, rollbackDir, log, { delivered, manifestShipped } = {}) {
-  // Canonical hashed set: the manifest file list — but ONLY when this
-  // package actually delivered a fresh manifest (data/manifest.json rides
-  // the .zip; the overlay wrote it moments ago). Without it the manifest on
-  // disk describes the PREVIOUS tree — quarantining against it deletes files
-  // the new code still needs (observed: server/gate-mitm.js purged by a
-  // manifest-less .tgz upgrade). A stale manifest lies; skip instead.
+function quarantineLeftovers(root, dataDir, rollbackDir, log, writtenSet) {
+  // Canonical hashed set: the new package's manifest file list.
   let canonical = null;
-  if (manifestShipped) {
-    try {
-      const m = JSON.parse(readFileSync(join(dataDir, 'manifest.json'), 'utf8'));
-      if (Array.isArray(m?.files)) {
-        canonical = new Set(m.files.map(f => String(f).replace(/\\/g, '/')));
-      }
-    } catch { }
-  }
+  try {
+    const m = JSON.parse(readFileSync(join(dataDir, 'manifest.json'), 'utf8'));
+    if (Array.isArray(m?.files)) {
+      canonical = new Set(m.files.map(f => String(f).replace(/\\/g, '/')));
+    }
+  } catch { }
   if (!canonical) {
-    log('no fresh manifest in package — leftover quarantine skipped ' +
-        '(boot-time oracle grace handles strays honestly)');
+    log('no manifest file list — leftover quarantine skipped');
     return 0;
   }
-  // A file this package just delivered is never stale — the manifest is
-  // canonical but belt-and-suspenders: manifest-vs-package drift can only
-  // ever remove files, so union protects every delivered path.
-  for (const rel of delivered || []) canonical.add(rel);
 
   const qdir = join(dataDir, `update-quarantine-${Date.now()}`);
   const moved = [];
   for (const { abs, rel } of hashableFiles(root)) {
     if (canonical.has(rel)) continue;
+    // Anything this overlay just wrote is definitionally part of the new
+    // version — a stale or incomplete manifest must never be able to
+    // quarantine files the package itself shipped (the v3.5.12→v3.5.16
+    // failure mode: added files got quarantined, then rollback restored
+    // them INTO the old tree, leaving permanent residue).
+    if (writtenSet && writtenSet.has(rel)) continue;
     const dest = join(qdir, rel);
     mkdirSync(dirname(dest), { recursive: true });
-    try { chmodSync(abs, 0o644); } catch { } // FileGuardian may hold it read-only
+    // FileGuardian may hold it read-only — unlock for the rename (Windows
+    // refuses to move read-only files), but preserve the original mode:
+    // the chmod rides the file into quarantine and rollback otherwise
+    // restores a MODE-MUTATED tree, not the baseline.
+    let origMode = null;
+    try { origMode = statSync(abs).mode & 0o777; } catch { }
+    try { chmodSync(abs, 0o644); } catch { }
     renameSync(abs, dest);
+    if (origMode != null) { try { chmodSync(dest, origMode); } catch { } }
     moved.push(rel);
     log(`quarantined leftover ${rel}`);
   }
@@ -257,9 +277,8 @@ function quarantineLeftovers(root, dataDir, rollbackDir, log, { delivered, manif
 export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) {
   const rollbackDir = join(dataDir, `rollback-${Date.now()}`);
   const added = [];
-  const delivered = new Set();
+  const written = [];
   let overlaid = 0;
-  let manifestShipped = false;
   let sha = null;
 
   for (const { name, data, mode } of entries) {
@@ -273,7 +292,10 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
     const dest = join(root, rel);
     if (!dest.startsWith(root)) continue; // zip-slip guard
 
-    if (existsSync(dest)) {
+    const existed = existsSync(dest);
+    let oldMode = null;
+    if (existed) {
+      try { oldMode = statSync(dest).mode; } catch { }
       const rb = join(rollbackDir, rel);
       mkdirSync(dirname(rb), { recursive: true });
       copyFileSync(dest, rb);
@@ -285,11 +307,16 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
     // target before overwrite or the whole swap dies with EACCES.
     try { chmodSync(dest, 0o644); } catch { }
     writeFileSync(dest, data);
-    // Restore exec bits from the zip's unix mode — vendored binaries
-    // (vendor/pq-bridge et al.) must land executable or they spawn EACCES.
-    if (mode && (mode & 0o111)) { try { chmodSync(dest, 0o755); } catch { } }
-    delivered.add(rel);
-    if (isManifest) manifestShipped = true;
+    // The 0644 unlock above strips the execute bit — without restoring it,
+    // every overlaid binary (yakos-pq-bridge!) becomes unspawnable EACCES.
+    // Restore from the file's own prior mode first, else the zip/tar entry
+    // mode the packager declared.
+    const hadX = oldMode != null && (oldMode & 0o111);
+    const pkgX = mode != null && (mode & 0o111);
+    if (hadX || pkgX) {
+      try { chmodSync(dest, 0o755); } catch { }
+    }
+    written.push(rel);
     overlaid++;
   }
 
@@ -299,11 +326,11 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
     writeFileSync(join(rollbackDir, 'added-files.json'), JSON.stringify(added));
   }
 
-  const quarantined = quarantineLeftovers(root, dataDir, rollbackDir, log,
-    { delivered, manifestShipped });
+  const quarantined = quarantineLeftovers(root, dataDir, rollbackDir, log, new Set(written));
   return {
     overlaid,
     added,
+    written,
     quarantined,
     rollbackDir: existsSync(rollbackDir) ? rollbackDir : null,
     sha256: sha,
@@ -315,17 +342,54 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
  * Removes files the update added, un-quarantines leftovers, restores
  * overwritten files from backup.
  */
+/**
+ * Dependency sync after an overlay — when package.json/package-lock.json
+ * rode the update, node_modules no longer matches the manifest and the
+ * node crashes on missing imports (v3.5.12→v3.5.16: @noble/ciphers
+ * absent post-upgrade). `npm install` is incremental (unlike `npm ci`,
+ * which wipes node_modules first — a network failure mid-ci bricks the
+ * node entirely). Best-effort: a offline node with compatible deps still
+ * boots; the log line says exactly what happened either way.
+ *
+ * @returns {boolean} true when deps are in sync (or nothing changed)
+ */
+export function syncDepsAfterUpgrade(written, root, log = () => {}) {
+  if (!written?.some(r => r === 'package.json' || r === 'package-lock.json')) return true;
+  const hasLock = existsSync(join(root, 'package-lock.json'));
+  const args = ['install', '--no-audit', '--no-fund'];
+  if (!hasLock) args.push('--no-package-lock');
+  log('package.json changed — syncing node_modules (npm install)…');
+  try {
+    execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, {
+      cwd: root, stdio: ['ignore', 'pipe', 'pipe'], timeout: 300000,
+    });
+    log('node_modules in sync with the upgraded manifest');
+    return true;
+  } catch (err) {
+    log(`WARNING: npm install failed (${err.message}) — node may miss new dependencies`);
+    return false;
+  }
+}
+
+// Remove directories left empty after file deletion, walking up toward
+// (never into) root — added-file removal without this left husks like
+// adapters/adapter-mlv-bible/content/ and public/js/ behind on rollback.
+function pruneEmptyDirsUp(dir, root) {
+  let d = dir;
+  while (d.length > root.length && d.startsWith(root)) {
+    try {
+      if (readdirSync(d).length) return;
+      rmdirSync(d);
+    } catch { return; }
+    d = dirname(d);
+  }
+}
+
 export function restoreRollback(rollbackDir, root, log = console.error) {
   if (!rollbackDir || !existsSync(rollbackDir)) return;
-  const addedList = join(rollbackDir, 'added-files.json');
-  if (existsSync(addedList)) {
-    try {
-      for (const rel of JSON.parse(readFileSync(addedList, 'utf8'))) {
-        const p = join(root, rel);
-        if (p.startsWith(root) && existsSync(p)) unlinkSync(p);
-      }
-    } catch { }
-  }
+  // Un-quarantine FIRST, delete added files SECOND: a file on both lists
+  // (the stale-manifest failure class) must end up DELETED — reversing
+  // this order restored such files into the old tree as permanent residue.
   const qList = join(rollbackDir, 'quarantined-files.json');
   if (existsSync(qList)) {
     try {
@@ -340,9 +404,23 @@ export function restoreRollback(rollbackDir, root, log = console.error) {
       }
     } catch { }
   }
+  const addedList = join(rollbackDir, 'added-files.json');
+  if (existsSync(addedList)) {
+    try {
+      for (const rel of JSON.parse(readFileSync(addedList, 'utf8'))) {
+        const p = join(root, rel);
+        if (p.startsWith(root) && existsSync(p)) {
+          unlinkSync(p);
+          pruneEmptyDirsUp(dirname(p), root);
+        }
+      }
+    } catch { }
+  }
   let restored = 0;
   for (const { abs, rel } of walk(rollbackDir)) {
-    if (rel === 'added-files.json') continue;
+    // Rollback metadata is bookkeeping, not payload — copying it into the
+    // install root was itself one of the four post-rollback differences.
+    if (rel === 'added-files.json' || rel === 'quarantined-files.json') continue;
     copyFileSync(abs, join(root, rel));
     restored++;
   }

@@ -27,7 +27,6 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
 import { existsSync, mkdirSync, writeFileSync, readFileSync, cpSync, readdirSync, renameSync } from 'fs';
-import { createHash } from 'node:crypto';
 import { join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -342,7 +341,7 @@ program
   .option('-y, --yes', 'Accept defaults non-interactively (apply/restart yes, auto-start no)')
   .action(async (pkgPath, options) => {
     showBanner();
-    const { zipEntries, applyUpgradePackage, walk, EXCLUDE_DIRS } = await import('../utils/in-place-upgrade.js');
+    const { zipEntries, applyUpgradePackage, walk, EXCLUDE_DIRS, syncDepsAfterUpgrade } = await import('../utils/in-place-upgrade.js');
     const { execSync, spawn } = await import('node:child_process');
     const { rmSync, readdirSync, statSync } = await import('node:fs');
     const { createInterface } = await import('node:readline');
@@ -429,7 +428,7 @@ program
         }
         let base = extractDir;
         if (existsSync(join(base, 'package', 'package.json'))) base = join(base, 'package');
-        entries = [...walk(base)].map(({ abs, rel }) => ({ name: rel, data: readFileSync(abs) }));
+        entries = [...walk(base)].map(({ abs, rel, mode }) => ({ name: rel, data: readFileSync(abs), mode }));
       } else {
         console.log(chalk.red('✗ Unrecognized package format — expected .zip or .tgz'));
         process.exit(1);
@@ -511,39 +510,22 @@ program
       return;
     }
 
-    // Snapshot the lockfile before the overlay — post-apply diff decides
-    // whether node_modules needs migrating.
-    const lockPath0 = join(ROOT, 'package-lock.json');
-    const lockBefore = existsSync(lockPath0)
-      ? createHash('sha256').update(readFileSync(lockPath0)).digest('hex') : null;
-    const { overlaid, added, quarantined, rollbackDir } = applyUpgradePackage(entries, {
+    const { overlaid, added, written, quarantined, rollbackDir } = applyUpgradePackage(entries, {
       root: ROOT,
       dataDir: DATA,
       log: (m) => console.log(chalk.gray(`  ${m}`)),
     });
     cleanup();
 
+    // New dependencies must actually exist on disk — overlaying
+    // package.json without syncing node_modules boots into missing-import
+    // crashes (v3.5.16 field report: @noble/ciphers).
+    const depsOk = syncDepsAfterUpgrade(written, ROOT, (m) => console.log(chalk.gray(`  ${m}`)));
+
     console.log(chalk.green(`\n✓ Applied: ${overlaid} files overlaid`));
     if (added.length) console.log(chalk.green(`✓ Added: ${added.length} new files`));
     if (quarantined) console.log(chalk.yellow(`⚠ Quarantined: ${quarantined} leftover file(s) not in new manifest`));
     if (rollbackDir) console.log(chalk.gray(`  Rollback: ${rollbackDir}`));
-
-    // Dependency migration — node_modules is never overlaid, so a lockfile
-    // change means the new tree needs modules the old env lacks.
-    const lockPath = join(ROOT, 'package-lock.json');
-    const lockNow = existsSync(lockPath)
-      ? createHash('sha256').update(readFileSync(lockPath)).digest('hex') : null;
-    if (lockNow !== lockBefore) {
-      console.log(chalk.gray('  package-lock changed — installing dependencies...'));
-      try {
-        execSync('npm install --omit=dev --no-audit --no-fund --loglevel=error',
-          { cwd: ROOT, timeout: 300000, stdio: ['ignore', 'pipe', 'pipe'] });
-        console.log(chalk.green('✓ Dependencies migrated'));
-      } catch (e) {
-        console.log(chalk.yellow(`⚠ npm install failed (${e.message}) — run ` +
-          '`npm install --omit=dev` manually before starting the node'));
-      }
-    }
 
     // Requirements met — offer to launch under the supervisor so the node
     // (and its update machinery) runs in the designed mode.
