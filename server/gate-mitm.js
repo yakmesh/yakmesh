@@ -147,7 +147,17 @@ export class GateMitm {
       // googleapis.com/googleusercontent.com which must share the
       // fingerprint the token was issued on.
       + 'google.com,googleapis.com,googleusercontent.com,'
-      + 'gmail.com,youtube.com').split(','));
+      + 'gmail.com,youtube.com,'
+      // media plane must share the page plane's fingerprint end-to-end:
+      // the watch page rides the google-perimeter skip while a MITM'd
+      // CDN stream presents a different TLS/h2 shape — exactly the
+      // discontinuity YouTube's server-side stream protection rejects
+      // (ump.spsrejectfailure after a ~60s grace window, 2026-12-01).
+      // learned per-edge-host skips only cover one rrN host each;
+      // the whole family rides raw, coherent with the page.
+      + 'googlevideo.com,ytimg.com,ggpht.com,youtube-nocookie.com,'
+      + 'youtubei.com,youtubeembeddedplayer.com,youtubekids.com'
+      + '').split(','));
     for (const h of (process.env.YAKGATE_MITM_SKIP || '').split(',')) {
       const t = h.trim().toLowerCase(); if (t) this.skip.add(t);
     }
