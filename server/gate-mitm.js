@@ -121,7 +121,7 @@ export class GateMitm {
     // Cookies/session tokens are domain-scoped, so the whole domain
     // keeps one fingerprint end-to-end. Public CDNs (office.net,
     // discordapp.*) stay MITM'd — no auth rides them.
-    this.skip = new Set('live.com,microsoftonline.com,windows.net,'
+    this.skip = new Set(('live.com,microsoftonline.com,windows.net,'
       + 'microsoft.com,live-int.com,msauth.net,msftauth.net,'
       + 'office.com,office365.com,office.net,live.net,'
       // office.net/live.net are NOT pure CDN — attachments.office.net and
@@ -139,8 +139,7 @@ export class GateMitm {
       // googleapis.com/googleusercontent.com which must share the
       // fingerprint the token was issued on.
       + 'google.com,googleapis.com,googleusercontent.com,'
-      + 'gmail.com,youtube.com'
-      .split(','));
+      + 'gmail.com,youtube.com').split(','));
     for (const h of (process.env.YAKGATE_MITM_SKIP || '').split(',')) {
       const t = h.trim().toLowerCase(); if (t) this.skip.add(t);
     }
@@ -151,6 +150,13 @@ export class GateMitm {
       (process.env.YAKGATE_MITM_UNSKIP || '').split(',')
         .map(s => s.trim().toLowerCase()).filter(Boolean));
     this.dump = process.env.YAKGATE_MITM_DUMP || '';
+    // redirect-loop learning — the outlook/gmail class of auth loops is a
+    // LOGICAL failure, not a TLS one: the edge accepts our fingerprint but
+    // the service's risk engine 302s us in circles. N redirects on one host
+    // inside the window → skip (raw tunnel) for the rest of the process.
+    this._redir = new Map();   // host -> { n, t0 }
+    this._redirLearned = new Set();
+    this._gcMint();            // fire-and-forget cert-store sweep
     // two inner servers, the TLSSocket routed by negotiated ALPN.
     // libsoup advertises h2-ONLY through SOCKS tunnels — an h1-only ALPN
     // list sends every client to the raw-tunnel fallback (client
@@ -560,6 +566,21 @@ export class GateMitm {
         ).join(' | ');
         console.error('YMITM_RES %d :: %s', st, rh2);
       }
+      // redirect-loop learning: count 3xx on this host in a 30s window;
+      // a runaway counter is the auth-loop signature — skip to raw tunnel.
+      if (st >= 300 && st < 400 && h['location'] && !this._redirLearned.has(host)) {
+        const now = Date.now();
+        let r = this._redir.get(host);
+        if (!r || now - r.t0 > 30000) r = { n: 0, t0: now };
+        r.n++; this._redir.set(host, r);
+        if (r.n >= 6) {
+          this._redirLearned.add(host);
+          this.skip.add(host);
+          this._redir.delete(host);
+          console.error('YMITM_AUTO_SKIP %s — %d redirects in <%ds, auth-loop signature, raw tunnel now',
+            host, r.n, Math.round((now - r.t0) / 1000) + 1);
+        }
+      }
       try {
         const rh = {};
         for (const k in h) if (!k.startsWith(':') && !DROP_RES.has(k)) rh[k] = h[k];
@@ -570,6 +591,58 @@ export class GateMitm {
     res.on('error', () => { try { up.destroy(); } catch {} });
     up.pipe(res);
     req.pipe(up);
+  }
+
+  // Mint-store garbage collection: every minted set must parse, the
+  // crt/key pair must match, and the cert must be within validity —
+  // anything broken is pruned whole (the gate re-mints on next visit).
+  async _gcMint() {
+    try {
+      const mint = join(DIR, 'mint');
+      const { readdirSync, unlinkSync, existsSync: ex } =
+        await import('node:fs');
+      if (!ex(mint)) return;
+      let pruned = 0;
+      for (const f of readdirSync(mint)) {
+        const base = join(mint, f.replace(/\.(crt|key|csr|ext)$/, ''));
+        if (f.endsWith('.crt')) {
+          const cm = await sh(['x509', '-in', base + '.crt', '-noout', '-modulus']).catch(() => null);
+          const km = ex(base + '.key')
+            ? await sh(['rsa', '-in', base + '.key', '-noout', '-modulus']).catch(() => null) : null;
+          const valid = cm && await sh(['x509', '-in', base + '.crt', '-checkend', '0', '-noout']).then(() => true).catch(() => false);
+          if (!cm || !km || !cm.equals(km) || !valid) {
+            for (const e of ['.crt', '.key', '.csr', '.ext'])
+              try { unlinkSync(base + e); } catch {}
+            pruned++;
+          }
+        } else if (!ex(base + '.crt')) {
+          try { unlinkSync(join(mint, f)); } catch {}
+          pruned++;
+        }
+      }
+      if (pruned) console.error('YMITM_GC pruned=%d broken/orphaned mint sets', pruned);
+    } catch {}
+  }
+
+  // per-host explainability — what is the gate doing to this host and why.
+  explain(host) {
+    host = String(host || '').toLowerCase();
+    const skipped = [...this.skip].find(s => host === s || host.endsWith('.' + s));
+    const certExists = existsSync(join(DIR, 'mint',
+      host.replace(/[^a-z0-9.-]/gi, '_') + '.crt'));
+    return {
+      host,
+      mitmEnabled: this.enabled !== false,
+      mode: this.all ? 'all' : 'selective',
+      decision: this.unskip.has(host) ? 'mitm (explicit unskip)'
+        : skipped ? 'passthrough (skip: ' + skipped + ')'
+        : (this.all || this.hosts.has(host)) ? 'mitm' : 'passthrough (not selected)',
+      skipSource: this._redirLearned.has(host) ? 'redirect-loop-learned'
+        : skipped ? 'configured/env' : null,
+      mintedCert: certExists,
+      redirectWindow: this._redir.get(host) || null,
+      activeSessions: [...this._sess.keys()].filter(k => k.startsWith(host)).length,
+    };
   }
 
   summary() {

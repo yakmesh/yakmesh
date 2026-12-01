@@ -460,6 +460,14 @@ export class YakGate {
 
   async _onRequest(req, res) {
     if (req.url === '/gate/ca') return this._serveCaDecl(res);
+    if (req.url.startsWith('/gate/explain')) {
+      try {
+        const q = new URL(req.url, 'http://x').searchParams.get('host') || '';
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(this._mitm.explain(q), null, 1));
+      } catch (e) { res.writeHead(500); res.end(String(e)); }
+      return;
+    }
     let url;
     try { url = new URL(req.url); } catch {
       res.writeHead(400); res.end('yakgate: proxy-form (absolute URI) only'); return;
