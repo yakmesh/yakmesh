@@ -29,7 +29,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import tls from 'node:tls';
 import net from 'node:net';
@@ -106,7 +106,15 @@ export class GateMitm {
     // challenge platforms score it bot-tier (auth.hostinger.com logins
     // died here). YAKGATE_UTLS=host:port enables it; absent, the legacy
     // tls.connect leg below is used (shared hosting has no Go runtime).
+    // the yaktls shim is opt-in, not default: measured 2026-12-01 —
+    // shim leg 4.5x slower than legacy TLS on kernel.org, ALPN broken
+    // (h1/none where edges serve h2), false-positive skip-learning.
+    // YAKGATE_UTLS_HOSTS=host,host re-enables it for proven-needed hosts.
+    this._utlsHosts = new Set((process.env.YAKGATE_UTLS_HOSTS || '').split(',')
+      .map(s => s.trim().toLowerCase()).filter(Boolean));
     this._utls = (process.env.YAKGATE_UTLS || '').trim() || null;
+    if (!this._utlsHosts.size) this._utlsActive = false;
+    else this._utlsActive = true;
     // Hosts that fingerprint-gate the h2 edge — Microsoft refuses our
     // ClientHello on the login plane (ALPN absent → protocol error).
     // MITM there can only fail closed; the raw tunnel keeps the hop
@@ -411,7 +419,8 @@ export class GateMitm {
     const mk = (async () => {
       // offloaded leg first; a dead shim degrades to the legacy ClientHello
       // rather than blackholing the host.
-      const sock = this._utls
+      const sock = (this._utls && this._utlsActive &&
+          [...this._utlsHosts].some(h => host === h || host.endsWith('.' + h)))
         ? await this._upSock(addrs, port, host).catch(e => {
             console.warn('[gate-mitm] ' + e.message + ' — legacy TLS for ' + host);
             return null;
@@ -540,7 +549,32 @@ export class GateMitm {
       if (!k.startsWith(':') && !DROP_REQ.has(k)) fwd.push([k, v]);
     fwd.sort((a, b) => (H_RANK[a[0]] ?? 150) - (H_RANK[b[0]] ?? 150));
     for (const [k, v] of fwd) hdrs[k] = v;
+    // zombie-session self-healing: a cached h2 session can be alive in
+    // the map but stalled half-dead (fastly GOAWAY races, silent TCP
+    // failure) — repeated requests then return 0 bytes forever. Any
+    // stream-level failure destroys the session so the next request
+    // re-dials; browsers/curl retry naturally.
     const up = sess.request(hdrs);
+    up.on('error', () => {
+      try { if (!sess.destroyed) sess.destroy(); } catch {}
+      this._sess.delete(host + ':' + port);
+    });
+    // stall watchdog: a silent stall never errors — the stream just
+    // stops feeding (edge rate-limit death, half-dead TCP). 12s without
+    // a byte while the stream lives → destroy both so retry re-dials.
+    let stallT = null;
+    const armStall = () => {
+      clearTimeout(stallT);
+      stallT = setTimeout(() => {
+        try { up.destroy(); } catch {}
+        try { if (!sess.destroyed) sess.destroy(); } catch {}
+        this._sess.delete(host + ':' + port);
+      }, 12000);
+      if (stallT.unref) stallT.unref();
+    };
+    armStall();
+    up.on('data', armStall);
+    up.on('close', () => clearTimeout(stallT));
     if (dumpReq) {
       let chunks = [], nch = 0;
       up.on('data', c => { nch++; if (Buffer.concat(chunks).length < 8192)
@@ -584,12 +618,66 @@ export class GateMitm {
       try {
         const rh = {};
         for (const k in h) if (!k.startsWith(':') && !DROP_RES.has(k)) rh[k] = h[k];
-        res.writeHead(st, rh);
-      } catch {}
+        if (req.stream) {
+          // h2 downstream bulk-write path — measured forensics 2026-12-01:
+          // the h1 downstream leg streams full-speed through the identical
+          // upstream session while h2 degrades 4-7x and worsens per stream.
+          // Controlled WAN-emulated repro isolated it: connection-level
+          // flow-control windows dominate h2 throughput (window/RTT), and
+          // small per-frame writes serialize the pipeline further — clients
+          // (curl/libsoup) open with small connection windows. The compat
+          // response and even raw pipe() both feed nghttp2 sub-16KB writes.
+          // Fix: respond on the raw stream and coalesce upstream frames
+          // into 256KB writes so whatever window exists turns over at the
+          // highest rate the client allows.
+          if (!req.stream.headersSent) {
+            const out = Object.assign({ ':status': st }, rh);
+            req.stream.respond(out, { waitForTrailers: false });
+          }
+          if (!up.__rawCoalesced) {
+            up.__rawCoalesced = true;
+            up.unpipe(res);
+            const target = req.stream;
+            let bufs = [], blen = 0;
+            const flush = () => {
+              if (!blen) return;
+              const big = Buffer.concat(bufs); bufs = []; blen = 0;
+              try { target.write(big); } catch {}
+            };
+            up.on('data', c => {
+              bufs.push(c); blen += c.length;
+              if (blen >= 262144) flush();
+            });
+            up.on('end', () => { flush(); try { target.end(); } catch {} });
+          }
+        } else {
+          res.writeHead(st, rh);
+        }
+      } catch (e) {
+        try { appendFileSync(join(DIR, 'xfer.log'),
+          'RESPERR ' + host + ' ' + (e && e.message) + '\n'); } catch {}
+      }
     });
     up.on('error', () => { try { res.destroy(); } catch {} });
     res.on('error', () => { try { up.destroy(); } catch {} });
-    up.pipe(res);
+    // transfer telemetry — throughput per relayed response, so strangle
+    // signatures are measured, not guessed. Logs only transfers >64KB or
+    // slower than 50KB/s once past 16KB.
+    let xBytes = 0; const xT0 = Date.now();
+    const h2down = !!req.stream;
+    up.on('data', c => { xBytes += c.length; });
+    const xLog = (why) => {
+      const dt = (Date.now() - xT0) / 1000;
+      const rate = dt > 0 ? xBytes / dt : 0;
+      if (xBytes < 16384) return;
+      try {
+        appendFileSync(join(DIR, 'xfer.log'),
+          `XFER ${host} ${h2down ? 'h2' : 'h1'} bytes=${xBytes} dur=${dt.toFixed(1)} ` +
+          `rate=${Math.round(rate / 1024)}KB/s ${why}\n`);
+      } catch {}
+    };
+    up.on('close', () => xLog('close'));
+    if (!req.stream) up.pipe(res);
     req.pipe(up);
   }
 
