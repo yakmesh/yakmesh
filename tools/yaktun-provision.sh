@@ -9,6 +9,9 @@
 #               fd99:199:8ed6:ead1::1 yak0
 #
 # What it does (and ONLY this — keep it narrow, it runs as root):
+#   0. (firewall) if ufw/firewalld is ALREADY active, open inbound on the
+#      mesh iface — mesh peers are authenticated; stock default-deny eats
+#      mesh-app traffic. Never enables a firewall that isn't running.
 #   1. ip tuntap add dev <iface> mode tun user <owner>   (idempotent)
 #   2. replace <vip4>/16 + <vip6>/64 on <iface>, link up
 #   3. ip route replace 10.199.0.0/16 dev <iface>  (mesh subnet on-link;
@@ -54,6 +57,27 @@ fi
 ip link set dev "$IFACE" up
 ip route replace 10.199.0.0/16 dev "$IFACE"
 ip -6 route replace fd99:199::/32 dev "$IFACE"
+
+# Host firewall: the mesh interface is the trusted plane — peers on it are
+# authenticated mesh members, and stock distro firewalls (ufw default-deny
+# on Ubuntu/Pop, firewalld on Fedora) silently eat mesh-app traffic that
+# isn't the node's own ports (found by syncplay udp/tcp probes 2026-12-02).
+# Only touch a firewall that is ALREADY active — never enable one that
+# isn't. Idempotent; failure here must never fail provisioning.
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    if ! ufw status 2>/dev/null | grep -q "on $IFACE"; then
+        ufw allow in on "$IFACE" >/dev/null 2>&1 \
+            && echo "yaktun-provision: ufw — inbound open on $IFACE (mesh peers are authenticated)" \
+            || echo "yaktun-provision: WARN ufw present but rule add failed — mesh apps may be blocked" >&2
+    fi
+elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    if ! firewall-cmd --zone=trusted --query-interface="$IFACE" 2>/dev/null | grep -q yes; then
+        firewall-cmd --zone=trusted --add-interface="$IFACE" --permanent >/dev/null 2>&1 \
+            && firewall-cmd --zone=trusted --add-interface="$IFACE" >/dev/null 2>&1 \
+            && echo "yaktun-provision: firewalld — $IFACE in trusted zone" \
+            || echo "yaktun-provision: WARN firewalld present but zone add failed" >&2
+    fi
+fi
 
 mkdir -p /etc/yakmesh
 printf 'YAKTUN_USER=%s\nYAKTUN_VIP4=%s\nYAKTUN_VIP6=%s\nYAKTUN_IFACE=%s\n' \
