@@ -121,6 +121,7 @@ import { ClaimLedger } from '../mesh/claim-ledger.js';
 import { WitnessedTime, pulsePreimage } from '../oracle/witnessed-time.js';
 import { AttestationGossip } from '../mesh/attestation-gossip.js';
 import { wireEcho, expectedResult } from '../mesh/echo-challenge.js';
+import * as yakosIntegrity from '../mesh/yakos-integrity.js';
 import { EnvelopeController } from '../mesh/envelope-controller.js';
 import { AuditDuty } from '../mesh/audit-duty.js';
 import { ClaimDurability } from '../mesh/claim-durability.js';
@@ -1232,6 +1233,7 @@ export class YakmeshNode {
       publicKey: this.identity.identity.publicKey,
       sign: (data) => this.identity.sign(data),
       bands: { hint: ourBand.bands, envelopeFor: capabilityBands.envelopeFor },
+      integrityHint: yakosIntegrity.integrityHint,
       controller: this.envelopeController,
       opts: { challengeIntervalMs: 120000 },
     });
@@ -3613,9 +3615,42 @@ export class YakmeshNode {
     this.mesh.on?.('peer-registered', (nodeId) => {
       const peer = this.mesh.peers.get(nodeId);
       if (!peer) return;
+      // yakos-integrity: a new peer is precisely when binary reality
+      // matters most — the peer is about to trust our routes, and we
+      // are about to trust theirs. DECLARE a scan; the root sealing
+      // authority acts. No-op on foreign hosts (undeclared capability).
+      yakosIntegrity.requestSealScan();
       if (peer.wsVia === 'tun') tryLifelineDial(nodeId);
       else tryOverlayDial(nodeId);
     });
+
+    // Immune response — the host watching its own binary reality. The
+    // echo channel already carries the tamper state signed into every
+    // response (peers can hold us to it); this watcher detects the
+    // TRANSITION and raises the local alarm. A compromised node that
+    // keeps silent is the failure mode this exists to prevent. Detection
+    // is deliberately conservative: only positive tamper/rollback
+    // verdicts from a FRESH authority count — a dead verify service is
+    // degraded, never convicted.
+    this._integrityWasCompromised = false;
+    if (yakosIntegrity.isIntegrated()) {
+      log.info('YakOS integrity bridge active — os-integrity capability declared');
+      this._integrityWatcher = setInterval(() => {
+        const compromised = yakosIntegrity.hostCompromised();
+        if (compromised && !this._integrityWasCompromised) {
+          const v = yakosIntegrity.readVerdict();
+          log.error('🚨 HOST INTEGRITY COMPROMISED — seal verdict: ' + (v?.state || '?'), {
+            tampered: v?.tamperedPaths || [],
+            rollback: v?.rollbackPaths || [],
+            note: 'this node is reporting its own compromise in signed echo responses — peers can weigh it',
+          });
+        } else if (!compromised && this._integrityWasCompromised) {
+          log.info('host integrity restored — verdict back to non-compromised state');
+        }
+        this._integrityWasCompromised = compromised;
+      }, 60_000);
+      this._integrityWatcher.unref?.();
+    }
 
     // Wire reconciler — a failed promotion dial is never re-armed by
     // events alone (wire B stays 'up', peer stays registered). Sweep

@@ -197,8 +197,18 @@ export class EchoChallenge extends EventEmitter {
     this.bandHint = bh && typeof bh === 'object' ? { ...bh }
                   : typeof bh === 'string' ? { sha3chain: bh }
                   : null;
+    // os-integrity hint (yakos-integrity bridge): a FUNCTION means the
+    // verdict is re-read per response — binary reality can flip between
+    // challenges, and a snapshot at construction would lie by staleness.
+    this._integrityHintFn = typeof opts.integrityHint === 'function' ? opts.integrityHint : null;
+    this._integrityHintStatic = !this._integrityHintFn && opts.integrityHint ? opts.integrityHint : null;
     /** peerId → declared band, captured from verified results. */
     this.peerBands = new Map();
+    /** peerId → os-integrity hint, captured from verified results. Peers
+     *  can hold a node to its own signed statements: a hint flipping
+     *  clean→tamper is the mesh-visible immune signal. Absent field =
+     *  undeclared capability (foreign host) — never penalized. */
+    this.peerIntegrity = new Map();
     this.envelopeFor = opts.envelopeFor || (() => null);
     this.executor = opts.executor || null;
 
@@ -310,6 +320,22 @@ export class EchoChallenge extends EventEmitter {
       this.peerBands.set(pending.targetId, { ...bh });
     } else if (typeof bh === 'string' && bh.length <= 32) {
       this.peerBands.set(pending.targetId, { sha3chain: bh });
+    }
+
+    const ih = msg.integrityHint;
+    if (ih && typeof ih === 'object' &&
+        typeof ih.state === 'string' && ih.state.length <= 32 &&
+        (ih.vh == null || (typeof ih.vh === 'string' && ih.vh.length <= 64))) {
+      this.peerIntegrity.set(pending.targetId, {
+        state: ih.state, vh: ih.vh ?? null,
+        passAt: typeof ih.passAt === 'number' ? ih.passAt : null,
+        w: typeof ih.w === 'number' ? ih.w : null,
+      });
+    } else {
+      // undeclared capability — foreign host or stale authority. Erase
+      // any stale capture: absence must read as unknown, not as the
+      // last thing the peer happened to say.
+      this.peerIntegrity.delete(pending.targetId);
     }
 
     clearTimeout(pending.timer);
@@ -448,6 +474,8 @@ export class EchoChallenge extends EventEmitter {
         procNs: procNs != null ? String(procNs) : null,
         device: device || null,
         bandHint: this.bandHint,
+        integrityHint: this._integrityHintFn ? (this._integrityHintFn() || undefined)
+                                             : (this._integrityHintStatic || undefined),
         work,
         from: this.nodeId, pubKey: this.publicKey,
       };
@@ -490,13 +518,15 @@ export class EchoChallenge extends EventEmitter {
  *   enables declared-band envelopes (challenger) + bandHint echo
  * @param {Object|string} [params.bandHint] - our declared bands
  *   (per-work-type map preferred; bare string = sha3chain band)
+ * @param {Object|function} [params.integrityHint] - os-integrity hint;
+ *   a function is called per-response so the verdict never goes stale
  * @param {Object} [params.mkc] - utils/mkc surface (injected for tests)
  * @param {Object} [params.log]
  * @param {Object} [opts] - partial CONFIG overrides (tests)
  * @returns {{echo:EchoRanging, challenger:EchoChallenge, stop:Function,
  *            probePeer:Function, challengePeer:Function}}
  */
-export function wireEcho({ mesh, nodeId, publicKey, sign, envelopeFor, bands, bandHint, mkc, controller, log: extLog, opts = {} }) {
+export function wireEcho({ mesh, nodeId, publicKey, sign, envelopeFor, bands, bandHint, integrityHint, mkc, controller, log: extLog, opts = {} }) {
   const cfg = { ...CONFIG, ...opts };
 
   const echo = new EchoRanging({ nodeId });
@@ -516,6 +546,7 @@ export function wireEcho({ mesh, nodeId, publicKey, sign, envelopeFor, bands, ba
     nodeId, publicKey, sign,
     config: opts,
     bandHint: bandHint || bands?.hint || bands?.band || null,
+    integrityHint: integrityHint || null,
     mkc,
     send: (peerId, msg) => mesh.sendTo(peerId, msg),
     wireOf: (peerId) => wireClassOf(peerId),
