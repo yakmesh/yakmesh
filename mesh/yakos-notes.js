@@ -1,0 +1,235 @@
+/*
+ * YAKMESH™: Yielding Atomic Kernel Modular Encryption Secured Hub
+ * Copyright (C) 2026 YAKMESH™ / [JGP]
+ *
+ * TRADEMARK NOTICE:
+ * YAKMESH™ is a trademark of PeerQuanta, application pending (Serial No. 99594620).
+ * Unauthorized use of the YAKMESH™ name, logo, or branding is strictly prohibited.
+ *
+ * LICENSE:
+ * This Source Code Form is subject to the terms of the YAKMESH
+ * NETWORK ENGINE LICENSE AGREEMENT, v. 1.0. If a copy of that
+ * license agreement was not distributed with this file, You can
+ * find a link to the license at https://yakmesh.dev/license
+ *
+ * "The standard is binary. The reality is ternary. The resonance is 432."
+ */
+/**
+ * YakOS Operator-Notification Bridge — the mesh's voice to the human,
+ * for hosts that HAVE a notification surface.
+ *
+ * ACT upgrades require operator consent BY DESIGN — but the consent
+ * surface was a console box on stdout. Under systemd, stdout is the
+ * journal, and the journal is where decisions go to die unseen: the
+ * 2026-12-02 rehearsal proved it — offers arrived, no operator ever
+ * saw anything, consent had to be forced through the API by hand.
+ *
+ * YakOS machines run yaknotes, the native notification daemon: a
+ * line-delimited-JSON unix socket at
+ *   $XDG_RUNTIME_DIR/yaknotes-<WAYLAND_DISPLAY>.sock
+ * carrying {act:"say"} notes with urgency, expiry, and — the piece
+ * that closes the consent loop — clickable actions backed by shell
+ * commands. An upgrade offer becomes a pulsing toast whose Accept
+ * button IS the consent act, not a pointer to documentation about
+ * how one might consent.
+ *
+ * CAPABILITY-TIER PHILOSOPHY (mirrors capability-bands, and the
+ * yakos-integrity bridge): a node on Windows or a generic Linux box
+ * has no yaknotes underneath it. That is not a failure — the
+ * capability is simply UNDECLARED and every function here is a silent
+ * no-op. Degraded, legible, never punished. What this module never
+ * does is fabricate the capability on hosts that lack it.
+ *
+ * DIALECT NOTE: this file ships in the canonical tree on EVERY
+ * platform — the network fingerprint forbids per-platform code
+ * differences, so the tier distinction lives entirely in runtime
+ * activation, never in which code is present.
+ *
+ * SECURITY INVARIANTS — read before editing:
+ *   - exec commands are FIXED strings parameterized only by the
+ *     loopback API port. Nothing attacker-influenceable (changelog,
+ *     announcer identity, hashes) ever enters a shell command.
+ *   - Display fields are display-only, but body-markup capability
+ *     exists in the daemon, so angle brackets are stripped from all
+ *     attacker-influenceable text.
+ *   - Every call is fire-and-forget with a hard timeout: a hung or
+ *     absent notification daemon must never stall mesh plumbing.
+ *
+ * @module mesh/yakos-notes
+ */
+
+import net from 'node:net';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const NOTE_TIMEOUT_MS = 1500;
+// An unanswered offer should outlive distraction but not pretend to be
+// fresh forever — half an hour, matching the verification sweep cadence
+// operators already internalize.
+const OFFER_EXPIRE_MS = 30 * 60 * 1000;
+
+// ---------------------------------------------------------------------------
+// Capability detection — no yaknotes socket, no capability, no noise.
+// ---------------------------------------------------------------------------
+
+/**
+ * Locate the live yaknotes control socket, or null when the host has
+ * none. WAYLAND_DISPLAY is honored when present (the exact socket),
+ * then a directory scan catches multi-seat or mis-enved service
+ * contexts — the socket name pattern is unambiguous in practice.
+ */
+export function notesSocketPath() {
+  const rt = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.() ?? 1000}`;
+  const disp = process.env.WAYLAND_DISPLAY;
+  if (disp) {
+    const exact = join(rt, `yaknotes-${disp}.sock`);
+    if (existsSync(exact)) return exact;
+  }
+  try {
+    const hit = readdirSync(rt).find((f) => f.startsWith('yaknotes-') && f.endsWith('.sock'));
+    if (hit) return join(rt, hit);
+  } catch { /* no runtime dir — no capability */ }
+  return null;
+}
+
+/** True when the host carries a reachable operator-notification surface. */
+export function isIntegrated() {
+  return notesSocketPath() !== null;
+}
+
+// ---------------------------------------------------------------------------
+// The post itself — one line of JSON, one line of response, hard timeout.
+// Never throws: a notification that can break the mesh is a vulnerability.
+// ---------------------------------------------------------------------------
+
+/**
+ * Fire one {act:"say"} at the daemon. Returns a promise resolving true
+ * when the daemon acknowledged, false in every other case — absence,
+ * timeout, refusal are all the same silence to the caller.
+ */
+export function postNote(fields) {
+  return new Promise((resolve) => {
+    const sock = notesSocketPath();
+    if (!sock) return resolve(false);
+    let done = false;
+    const finish = (ok) => { if (!done) { done = true; try { conn.destroy(); } catch { } resolve(ok); } };
+    let conn;
+    try {
+      conn = net.createConnection(sock);
+    } catch { return resolve(false); }
+    conn.setTimeout(NOTE_TIMEOUT_MS);
+    let buf = '';
+    conn.on('connect', () => {
+      try {
+        conn.write(JSON.stringify({ act: 'say', ...fields }) + '\n');
+      } catch { finish(false); }
+    });
+    conn.on('data', (d) => {
+      buf += d.toString('utf8');
+      if (buf.includes('\n')) finish(buf.includes('"ok"'));
+    });
+    conn.on('timeout', () => finish(false));
+    conn.on('error', () => finish(false));
+    conn.on('close', () => finish(false));
+  });
+}
+
+// Attacker-influenceable text is display-only, but the daemon advertises
+// body-markup — strip the brackets rather than wonder what it parses.
+function clean(text, max = 240) {
+  return String(text ?? '').replace(/[<>]/g, '').slice(0, max);
+}
+
+// ---------------------------------------------------------------------------
+// ACT upgrade surfacing — the consent loop, closed.
+// ---------------------------------------------------------------------------
+
+// Gossip redelivers rumors; the operator must never be re-toasted for the
+// same offer. Process-lifetime dedup is sufficient — a restart re-notifies,
+// which is correct: consent outstanding across a restart deserves another
+// knock.
+const _notifiedOffers = new Set();
+
+/**
+ * Surface a pending upgrade offer to the operator through yaknotes, with
+ * Accept/Decline as clickable consent acts riding the toast. No-op on
+ * foreign hosts, duplicate offers, and absent daemons.
+ *
+ * @param {object} offer — the _pendingUpgradeOffer record (announcer,
+ *   changelog, newCodeHash, signatureValid, announcerPinned, announcerTrust)
+ * @param {object} opts — { apiPort } loopback API port for the consent acts
+ * @returns {Promise<boolean>} true when the daemon acknowledged the note
+ */
+export async function notifyUpgradeOffer(offer, { apiPort = 3080 } = {}) {
+  if (!offer) return false;
+  const key = offer.packageSha256 || offer.newCodeHash || offer.changelog;
+  if (!key || _notifiedOffers.has(key)) return false;
+
+  const trusted = offer.announcerPinned || (offer.announcerTrust?.level ?? offer.announcerTrust ?? 0) >= 2;
+  const sigState = offer.signatureValid === true ? 'VERIFIED'
+    : offer.signatureValid === false ? 'INVALID' : 'unverifiable';
+  const hashShort = String(offer.newCodeHash || offer.packageSha256 || '').slice(0, 12) || 'unknown';
+
+  const summary = `NETWORK UPGRADE — consent required (${hashShort})`;
+  const body = [
+    `Announcer: ${clean(offer.announcer, 64)} [${trusted ? 'trusted' : 'untrusted'}]`,
+    `Signature: ${sigState}`,
+    offer.changelog ? `Changelog: ${clean(offer.changelog, 180)}` : null,
+    'Accept downloads the new code and joins the new network at the coordinated epoch. Decline keeps this network.',
+  ].filter(Boolean).join('\n');
+
+  // The consent acts are fixed strings — only the port interpolates, and
+  // the port is operator configuration, never wire data. Nothing the
+  // announcer controls reaches a shell.
+  const port = Number.isInteger(apiPort) && apiPort > 0 && apiPort < 65536 ? apiPort : 3080;
+  const ok = await postNote({
+    app: 'yakmesh',
+    summary,
+    body,
+    urgency: 2,
+    expire_ms: OFFER_EXPIRE_MS,
+    actions: ['accept', 'Accept upgrade', 'decline', 'Decline'],
+    exec: {
+      accept: `curl -sS -X POST http://127.0.0.1:${port}/api/update/accept >/dev/null`,
+      decline: `curl -sS -X POST http://127.0.0.1:${port}/api/update/decline >/dev/null`,
+    },
+  });
+  if (ok) _notifiedOffers.add(key);
+  return ok;
+}
+
+/**
+ * Notify that an upgrade has been APPLIED — the node restarted into new
+ * code and a new network. Informational, no actions: the decision already
+ * happened; the operator deserves to know it executed.
+ *
+ * @param {object} info — { networkName, rollbackPath? }
+ */
+export async function notifyUpgradeApplied({ networkName } = {}) {
+  return postNote({
+    app: 'yakmesh',
+    summary: `yakmesh upgraded — network ${clean(networkName, 48) || 'unknown'}`,
+    body: 'The coordinated upgrade executed: new code is live and this node now speaks the new network dialect. A rollback snapshot exists in the data directory if anything misbehaves.',
+    urgency: 1,
+    expire_ms: 10 * 60 * 1000,
+  });
+}
+
+/**
+ * Notify that an upgrade was applied and then ROLLED BACK — the new code
+ * died inside its boot-grace window and the supervisor restored the
+ * previous tree. Highest-attention state in the lifecycle: the operator
+ * who saw "applied" minutes ago is now silently back on the old network,
+ * and silence here would be a lie by omission.
+ *
+ * @param {object} info — { reason } best-effort cause string
+ */
+export async function notifyUpgradeRollback({ reason } = {}) {
+  return postNote({
+    app: 'yakmesh',
+    summary: 'yakmesh upgrade ROLLED BACK',
+    body: `The new code failed inside its boot-grace window and the previous tree was restored. This node is back on the old network dialect.${reason ? ' Cause: ' + clean(reason, 120) : ''} The rollback snapshot and logs are in the data directory.`,
+    urgency: 2,
+    expire_ms: 30 * 60 * 1000,
+  });
+}

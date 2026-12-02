@@ -28,6 +28,7 @@
 
 import { spawn, execSync } from 'node:child_process';
 import { zipEntries, applyUpgradePackage, restoreRollback, syncDepsAfterUpgrade } from '../utils/in-place-upgrade.js';
+import { notifyUpgradeApplied, notifyUpgradeRollback } from '../mesh/yakos-notes.js';
 import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, copyFileSync, readdirSync, statSync, unlinkSync, renameSync, createWriteStream, fstatSync, openSync, closeSync, chmodSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, dirname, relative } from 'node:path';
@@ -90,6 +91,11 @@ function applyPendingUpdate() {
     zipEntries(pkg),
     { root: ROOT, dataDir: DATA, log: (m) => console.log(`[yakmesh-run] ${m}`) });
   console.log(`[yakmesh-run] update applied: ${overlaid} files${quarantined ? `, ${quarantined} leftover(s) quarantined` : ''}, sha256 ${sha.slice(0, 16)}…, rollback → ${rollbackDir ? relative(ROOT, rollbackDir) : 'none'}`);
+  // yakos-notes: tell the operator the upgrade EXECUTED — the consent
+  // they gave (or the rehearsal they armed) is now visible reality.
+  // Fire-and-forget: the event loop turns plenty before respawn, and
+  // foreign hosts no-op inside the module.
+  notifyUpgradeApplied({}).catch(() => { });
   // package.json riding the overlay without a deps sync leaves the node
   // crashing on missing imports (v3.5.16 field report: @noble/ciphers).
   syncDepsAfterUpgrade(written, ROOT, (m) => console.log(`[yakmesh-run] ${m}`));
@@ -410,6 +416,7 @@ for (;;) {
   // depend on them).
   if (lastRollback && Date.now() - swapAt < BOOT_GRACE_MS) {
     console.error('[yakmesh-run] child died within grace of swap — restoring rollback');
+    notifyUpgradeRollback({ reason: 'child died within boot-grace window' }).catch(() => { });
     restoreRollback(lastRollback, ROOT);
     rmSync(MARKER, { force: true });
     rmSync(STAGING, { recursive: true, force: true });
@@ -427,6 +434,7 @@ for (;;) {
     try {
       // A swap whose child died inside the grace window → restore + bail.
       if (lastRollback && Date.now() - swapAt < BOOT_GRACE_MS) {
+        notifyUpgradeRollback({ reason: 'child died within boot-grace window' }).catch(() => { });
         restoreRollback(lastRollback, ROOT);
         rmSync(MARKER, { force: true });
         rmSync(STAGING, { recursive: true, force: true });

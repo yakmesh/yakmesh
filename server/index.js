@@ -122,6 +122,7 @@ import { WitnessedTime, pulsePreimage } from '../oracle/witnessed-time.js';
 import { AttestationGossip } from '../mesh/attestation-gossip.js';
 import { wireEcho, expectedResult } from '../mesh/echo-challenge.js';
 import * as yakosIntegrity from '../mesh/yakos-integrity.js';
+import * as yakosNotes from '../mesh/yakos-notes.js';
 import { EnvelopeController } from '../mesh/envelope-controller.js';
 import { AuditDuty } from '../mesh/audit-duty.js';
 import { ClaimDurability } from '../mesh/claim-durability.js';
@@ -1950,6 +1951,15 @@ export class YakmeshNode {
     ].join('\n');
 
     process.stdout.write(`\n${box}\n`);
+
+    // yakos-notes: the console box dies unseen in the journal under
+    // systemd — the operator-visible surface is the notification daemon,
+    // where consent is a clickable act rather than a documented curl.
+    // Fire-and-forget, no-op on hosts without yaknotes (foreign nodes
+    // keep the console/API path — degraded, legible, never punished).
+    yakosNotes.notifyUpgradeOffer(offer, {
+      apiPort: this.config.network?.httpPort || 3080,
+    }).catch(() => { });
 
     if (!process.stdin.isTTY) {
       process.stdout.write('Accept via: curl -X POST http://localhost:3080/api/update/accept  |  decline: /api/update/decline\n');
