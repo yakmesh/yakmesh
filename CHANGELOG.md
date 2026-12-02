@@ -1,3 +1,34 @@
+## [3.5.17] — 2026-12-02
+
+### Added
+- **`tools/syncplay/` — the mesh you can see and hear**: synchronized clip
+  playback across meshed nodes. Ships `yakmesh-sync-test.mp4` (per-frame
+  timecode, per-second flash, 432 Hz phase-locked pulse), the sync engine
+  (Cristian clock measurement over the mesh VIPs, coordinated launch), and
+  a one-minute test protocol — functional proof of the data plane, not just
+  protocol reachability.
+- **`GET /gate/explain?host=`** — gate decision observability: skip source,
+  cert state, redirect window for any host.
+- **Redirect-loop learning** — 6+ redirects on one host in 30s is the
+  auth-loop signature; host auto-skips to raw tunnel.
+- **Mint cert GC** at startup + standalone `tools/gate-mint-gc.js`.
+
+### Fixed — gate (all measured in controlled repro)
+- **CRITICAL perimeter-skip bug**: `new Set('a,b' + 'c,d'.split(','))` built
+  the skip set from individual CHARACTERS (split binds tighter than +) — the
+  Microsoft/Google/Discord auth perimeter never actually skipped; the auth
+  loops this list exists to prevent have been live since introduction.
+- **Download strangulation**: the yaktls parrot shim measured 4.5x slower
+  than legacy TLS and negotiated broken ALPN — now opt-in via
+  `YAKGATE_UTLS_HOSTS`, default legacy.
+- **Zombie h2 sessions** serving 0 bytes forever: stream errors plus a 12s
+  no-byte watchdog now destroy the session so the next request re-dials.
+- **h2 downstream write path** coalesces upstream frames into 256KB writes
+  (measured 4.17s -> 2.8s under hostile client windows).
+- YouTube media-plane family (googlevideo/ytimg/ggpht/nocookie) rides the
+  perimeter skip — the page plane and media plane now present one coherent
+  TLS/h2 shape end-to-end.
+
 ## [3.5.12] — 2026-11-19
 
 ### Added
