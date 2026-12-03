@@ -254,6 +254,43 @@ export async function notifyUpgradeRollback({ reason } = {}) {
  * either way the operator must investigate rather than the node silently
  * carrying drift. No actions — this is an alarm surface, not a decision.
  */
+/**
+ * Notify an ACT coordination milestone. The state machine (PREPARE →
+ * READY → SWITCH, or abort) ran silently for its entire Windows-era
+ * life — the 2026-12-03 validation round could not even confirm quorum
+ * formation from the outside. States worth an operator surface:
+ *   ready   — quorum formed; transition executes at the epoch boundary
+ *   abort   — the round died (timeout/expiry); silence here is how dead
+ *             rounds previously passed for progress
+ * SWITCH itself is seconds from process death and the post-boot
+ * notifyUpgradeApplied already carries the outcome — no note.
+ *
+ * @param {object} info — { state, targetEpoch, reason, readyPeers, requiredPeers }
+ */
+export async function notifyACTState({ state, targetEpoch, reason, readyPeers, requiredPeers } = {}) {
+  const epochText = Number.isFinite(targetEpoch) ? `epoch ${targetEpoch}` : 'the target epoch';
+  if (state === 'ready') {
+    const quorum = Number.isFinite(readyPeers) && Number.isFinite(requiredPeers)
+      ? `${readyPeers}/${requiredPeers} peers` : 'quorum';
+    return postNote({
+      app: 'yakmesh',
+      summary: 'network transition coordinated',
+      body: `ACT quorum formed (${clean(String(quorum), 24)}). This node executes the coordinated upgrade at ${clean(epochText, 32)} — no action needed; the machine may restart services at the boundary.`,
+      urgency: 1,
+      expire_ms: 60 * 60 * 1000,
+    });
+  }
+  if (state === 'abort') {
+    return postNote({
+      app: 'yakmesh',
+      summary: 'network transition round aborted',
+      body: `The ACT round for ${clean(epochText, 32)} was abandoned${reason ? `: ${clean(reason, 140)}` : '.'} The node remains on the current network; a future upgrade round is unaffected.`,
+      urgency: 2,
+      expire_ms: 30 * 60 * 1000,
+    });
+  }
+  return false;
+}
 export async function notifyIntegrityDrift() {
   return postNote({
     app: 'yakmesh',

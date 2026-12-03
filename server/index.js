@@ -1761,6 +1761,18 @@ export class YakmeshNode {
             nodeId: this.identity.identity.nodeId,
           });
         }
+        // Operator visibility — the state machine ran silently for its
+        // entire Windows-era life; the 2026-12-03 round could not confirm
+        // quorum formation from outside. SWITCH = all peers ready, the
+        // round is coordinated and awaits only the epoch boundary. Deduped
+        // round-scoped: the tick re-emits states every 30s for gossip.
+        if (stateData?.state === 'SWITCH' && this._actSwitchNoted !== stateData.targetEpoch) {
+          this._actSwitchNoted = stateData.targetEpoch;
+          yakosNotes.notifyACTState({
+            state: 'ready',
+            targetEpoch: stateData.targetEpoch,
+          }).catch(() => {});
+        }
       });
 
       // Wire JHILKE act:execute → graceful restart
@@ -1779,6 +1791,11 @@ export class YakmeshNode {
         log.warn('ACT: round aborted — proposer latch released', {
           reason: data?.reason,
         });
+        yakosNotes.notifyACTState({
+          state: 'abort',
+          targetEpoch: data?.targetEpoch,
+          reason: data?.reason,
+        }).catch(() => {});
       });
     }
 

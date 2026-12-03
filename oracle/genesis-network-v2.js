@@ -36,7 +36,7 @@
 
 import { NetworkIdentity, createNetworkIdentity, deriveNetworkName } from './network-identity.js';
 import { createLogger } from '../utils/logger.js';
-import { getCurrentEpoch } from './phase-epoch.js';
+import { getCurrentEpoch, getCanonicalEpoch } from './phase-epoch.js';
 
 const log = createLogger('oracle:genesis');
 
@@ -301,7 +301,12 @@ Accept upgrade? [Y/N]: `;
       proposerName: this.#identity.name,
       proposerShortId: this.#identity.shortId,
       targetEpoch,
-      currentEpoch: getCurrentEpoch(),
+      // Canonical — coordination epochs are network-wide, never the
+      // trust-scaled local clock. A scaled value here (2026-12-03, live:
+      // 249480 vs canonical 83161) gossips the exact phantom divergence
+      // canonicalization exists to kill, straight into every peer's
+      // operator surface.
+      currentEpoch: getCanonicalEpoch(),
     };
 
     this._actProposal = proposal;
