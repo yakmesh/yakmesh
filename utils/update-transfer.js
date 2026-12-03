@@ -327,6 +327,11 @@ export class UpdateTransfer {
       if (transferId) {
         const st = this._pendingFetches.get(transferId);
         if (st && from === st.fromNodeId) {
+          if (st.totalSlices === null) {
+            log.info('UPDATE: transfer metadata received', {
+              transfer: transferId.slice(0, 8), totalSlices: msg.metadata.totalSlices,
+            });
+          }
           st.totalSlices = msg.metadata.totalSlices;
         }
       }
@@ -335,12 +340,43 @@ export class UpdateTransfer {
     const slice = msg.slice;
     if (!slice || typeof slice.sequenceNumber !== 'number') return;
     const bound = this._streamBindings.get(slice.streamId);
-    if (!bound) return;
+    if (!bound) {
+      // A slice for a stream we never opened — or whose fetch already
+      // closed. Silence here was how the 2026-12-03 round-8 window stayed
+      // opaque: drops must name their reason.
+      log.warn('UPDATE: slice dropped — unknown stream', {
+        stream: String(slice.streamId || '').slice(0, 16), seq: slice.sequenceNumber,
+        from: String(from || '').slice(-8),
+      });
+      return;
+    }
     const st = this._pendingFetches.get(bound);
-    if (!st || from !== st.fromNodeId) return;
+    if (!st) {
+      log.warn('UPDATE: slice dropped — fetch state gone', { transfer: bound.slice(0, 8), seq: slice.sequenceNumber });
+      return;
+    }
+    if (from !== st.fromNodeId) {
+      // Identity-form mismatch is the silent-killer shape: the fetch was
+      // opened to one spelling of the announcer and the wire presents
+      // another — every slice drops here with zero other evidence.
+      log.warn('UPDATE: slice dropped — sender mismatch', {
+        transfer: bound.slice(0, 8), seq: slice.sequenceNumber,
+        expected: String(st.fromNodeId).slice(-12), got: String(from || '').slice(-12),
+      });
+      return;
+    }
 
     if (!st.slices.has(slice.sequenceNumber)) {
       st.slices.set(slice.sequenceNumber, slice);
+      if (st.slices.size === 1) {
+        log.info('UPDATE: first slice arrived', {
+          transfer: bound.slice(0, 8), total: st.totalSlices ?? '?',
+        });
+      } else if (st.slices.size % 32 === 0) {
+        log.info('UPDATE: transfer progress', {
+          transfer: bound.slice(0, 8), have: st.slices.size, total: st.totalSlices ?? '?',
+        });
+      }
       if (st.totalSlices !== null && st.slices.size === st.totalSlices) {
         this._complete(bound);
         return;
