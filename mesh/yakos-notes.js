@@ -63,10 +63,13 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const NOTE_TIMEOUT_MS = 1500;
-// An unanswered offer should outlive distraction but not pretend to be
-// fresh forever — half an hour, matching the verification sweep cadence
-// operators already internalize.
-const OFFER_EXPIRE_MS = 30 * 60 * 1000;
+// The toast is the KNOCK, not the handling surface: five minutes of
+// critical attention, then it fades. The note persists in notes.jsonl
+// forever, where yakbar's notes bay renders it with working action
+// buttons — consent given three hours late is still consent. A sticky
+// thirty-minute red pulse was the first rehearsal's UX failure: operators
+// trained to resent the surface stop reading it.
+const OFFER_EXPIRE_MS = 5 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
 // Capability detection — no yaknotes socket, no capability, no noise.
