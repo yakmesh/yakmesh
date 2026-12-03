@@ -123,6 +123,7 @@ import { AttestationGossip } from '../mesh/attestation-gossip.js';
 import { wireEcho, expectedResult } from '../mesh/echo-challenge.js';
 import * as yakosIntegrity from '../mesh/yakos-integrity.js';
 import * as yakosNotes from '../mesh/yakos-notes.js';
+import * as yakosJournal from '../mesh/yakos-journal.js';
 import { EnvelopeController } from '../mesh/envelope-controller.js';
 import { AuditDuty } from '../mesh/audit-duty.js';
 import { ClaimDurability } from '../mesh/claim-durability.js';
@@ -546,6 +547,7 @@ export class YakmeshNode {
           summary: `Codebase tampering detected: ${event.type || 'unknown event'}`,
           detail: event.path,
         }).catch(() => {});
+        yakosJournal.jSecurity('tamper', `Codebase tampering detected: ${event.type || 'unknown event'}`, event.path);
         // Could broadcast to mesh here for visibility
       });
 
@@ -1798,6 +1800,8 @@ export class YakmeshNode {
       // Wire JHILKE act:execute → graceful restart
       this.mesh.jhilke.on('act:execute', (data) => {
         this._actProposed = false;  // round complete — the latch is round-scoped
+        yakosJournal.jACT('execute — coordinated transition firing',
+          `targetEpoch=${data?.targetEpoch} network=${data?.network ?? '?'}`);
         this._executeACT(data);
       });
 
@@ -1811,6 +1815,7 @@ export class YakmeshNode {
         log.warn('ACT: round aborted — proposer latch released', {
           reason: data?.reason,
         });
+        yakosJournal.jACT('round aborted — proposer latch released', `reason=${data?.reason ?? '?'}`);
         yakosNotes.notifyACTState({
           state: 'abort',
           targetEpoch: data?.targetEpoch,
@@ -4115,6 +4120,7 @@ export class YakmeshNode {
     // evidence class as a failed DOKO verification.
     this.mesh.jhilke?.on('chirp:failed', ({ peerId, consecutiveFailures }) => {
       log.warn('JHILKE chirp failure evidence', { node: peerTag(peerId), consecutiveFailures });
+      yakosJournal.jChirp({ nodeId: String(peerId ?? 'unknown'), consecutiveFailures });
       this.karmaModel.recordDokoVerification(peerId, {
         passed: false,
         reason: 'chirp-verification-failed',
@@ -4127,6 +4133,7 @@ export class YakmeshNode {
     this.karmaModel.on('promoted', ({ nodeId, from, to, reason }) => {
       const nid = String(nodeId ?? 'unknown');
       log.info(`☯️ KARMA: Node ${peerTag(nid)} promoted ${from}→${to} (${reason})`);
+      yakosJournal.jKarma({ nodeId: nid, from, to, reason });
       // Schedule NPU trust prediction for the promoted node
       const evidence = this.karmaModel.getEvidence(nid);
       if (evidence) {
@@ -4144,6 +4151,20 @@ export class YakmeshNode {
       log.warn(`☯️ KARMA: Node ${peerTag(nid)} demoted ${from}→${to} (${reason})`);
       // Schedule NPU trust prediction for the demoted node
       const evidence = this.karmaModel.getEvidence(nid);
+      // yakos system journal — the verdict WITH its evidence chain. The trit
+      // states are the difference between a debuggable record and a mystery:
+      // which sources were POSITIVE(+1)/NEUTRAL(0)/NEGATIVE(-1) when the
+      // demotion landed.
+      if (evidence?.sources) {
+        const s = evidence.sources;
+        const trits = Object.entries(s)
+          .filter(([, v]) => v && typeof v === 'object' && 'verified' in v)
+          .map(([k, v]) => `${k}:${v.verified}`)
+          .join(' ');
+        yakosJournal.jKarma({ nodeId: nid, from, to, reason, detail: trits || undefined });
+      } else {
+        yakosJournal.jKarma({ nodeId: nid, from, to, reason });
+      }
       if (evidence) {
         this._scheduledTrustPrediction(evidence).then(({ result }) => {
           if (result?.predicted) {

@@ -49,6 +49,7 @@ import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { sha3_256 as _nobleSha3 } from '@noble/hashes/sha3.js';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { createLogger } from '../utils/logger.js';
+import { jAnnexDrop } from './yakos-journal.js';
 import { signatureToWire } from '../identity/node-key.js';
 import { derivePhaseModulated } from '../oracle/phase-epoch.js';
 import { aguwa } from './aguwa.js';
@@ -960,6 +961,8 @@ export class Annex {
           recvSeq: session?.recvSequence,
           envelopeSeq: envelope.sequence,
         });
+        jAnnexDrop('decryption failed (key mismatch)',
+          `peer=${peerTag(envelope.senderId)} type=${envelope.type} sess=${session?.sessionId?.slice(0, 8)} envSess=${envelope.sessionId?.slice(0, 8)} age=${session ? Math.round((Date.now() - session.createdAt) / 1000) + 's' : '?'} recvSeq=${session?.recvSequence} envSeq=${envelope.sequence}`);
 
         // Stale-session recovery: a restarted peer wipes its side while we
         // keep encrypting under dead keys — without reset, every message
@@ -1175,6 +1178,8 @@ export class Annex {
           envSessionId: envelope.sessionId.slice(0, 8),
           sessionId: session.sessionId?.slice(0, 8),
         });
+        jAnnexDrop('stale/unknown-session envelope dropped',
+          `peer=${peerTag(envelope.senderId)} envSess=${envelope.sessionId.slice(0, 8)} curSess=${session.sessionId?.slice(0, 8)}`);
         return;
       }
     }
@@ -1258,6 +1263,7 @@ export class Annex {
         // Dual-wire reorder artifacts — tolerated by design, not attacks.
         this.stats.outOfOrderDropped = (this.stats.outOfOrderDropped || 0) + 1;
         log.debug('Out-of-window envelope dropped', { error: err.message });
+        jAnnexDrop('out-of-window envelope dropped', err.message);
       } else {
         throw err;
       }

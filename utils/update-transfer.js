@@ -25,6 +25,7 @@ import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createLogger } from './logger.js';
+import { jUpdate } from '../mesh/yakos-journal.js';
 
 const log = createLogger('mesh:update-transfer');
 
@@ -102,6 +103,7 @@ export class UpdateTransfer {
     log.info('UPDATE: serving package', {
       to: requester.slice(-8), sha256: packageSha256.slice(0, 12), total,
     });
+    jUpdate('serve start', `to=${requester.slice(-8)} sha=${packageSha256.slice(0, 12)} chunks=${total} bytes=${size}`);
 
     const stream = createReadStream(file, { highWaterMark: CHUNK_BYTES });
     let seq = 0;
@@ -161,6 +163,12 @@ export class UpdateTransfer {
     clearTimeout(st.deadline);
     clearTimeout(st.idle);
     this._pendingFetches.delete(transferId);
+    // Journal the failure WITH progress — "idle timeout" alone hides the
+    // difference between a refusal (0 chunks) and a stall (n of total).
+    const have = st.chunks.size;
+    const highest = have ? Math.max(...st.chunks.keys()) : -1;
+    jUpdate(`fetch failed: ${error}`,
+      `from=${String(st.fromNodeId).slice(-8)} received=${have}/${st.total ?? '?'} highestSeq=${highest} sha=${st.packageSha256.slice(0, 12)}`);
     st.reject(new Error(`update fetch failed: ${error}`));
   }
 
@@ -182,6 +190,7 @@ export class UpdateTransfer {
       await mkdir(this.stagingDir, { recursive: true });
       const path = join(this.stagingDir, 'package.zip');
       await writeFile(path, bytes);
+      jUpdate('fetch complete', `from=${String(st.fromNodeId).slice(-8)} chunks=${st.total} bytes=${bytes.length} sha=${actual.slice(0, 12)}`);
       st.resolve({ path, packageSha256: actual, size: bytes.length });
     } catch (err) {
       st.reject(err);
