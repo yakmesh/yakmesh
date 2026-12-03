@@ -27,7 +27,7 @@ export const SIZE_LIMITS = {
   // Gossip carries stacked PQ material (heartbeat sig + rumor sig + TRIBHUJ
   // sig/pubkey + ANNEX envelope sig ≈ 27KB before payload) — a 64KB cap sized
   // for ECDSA-era signatures rejects legitimate signed traffic.
-  maxPayloadSizes: { gossip: 256 * 1024, handshake: 8 * 1024, listing: 128 * 1024, data: 512 * 1024 },
+  maxPayloadSizes: { gossip: 256 * 1024, handshake: 8 * 1024, listing: 128 * 1024, data: 512 * 1024, tme_slice: 512 * 1024, replicate: 512 * 1024 },
   maxDepth: 10,
   maxArrayLength: 1000,
   maxStringLength: 100000,
@@ -41,16 +41,39 @@ export class MessageValidator {
 
   validateRaw(rawMessage, type = 'gossip') {
     const size = typeof rawMessage === 'string' ? Buffer.byteLength(rawMessage, 'utf8') : rawMessage.length;
+    // Raw pre-parse validation enforces ONLY the global transport cap.
+    // Per-type governance is impossible here — the type is inside the
+    // payload, and for ANNEX traffic inside the ciphertext — so applying
+    // the gossip fallback at this layer made the designed data-class
+    // allowance unreachable and silently annihilated bulk transfer slices
+    // (2026-12-03: 450/450 TME slice frames rejected wholesale). Type-aware
+    // enforcement lives in validatePayloadSize, invoked where the type is
+    // actually known.
     if (size > this.limits.maxMessageSize) return this._reject('Message too large (' + size + ' > ' + this.limits.maxMessageSize + ')');
-    const typeLimit = this.limits.maxPayloadSizes[type] || this.limits.maxPayloadSizes.gossip;
-    if (size > typeLimit) return this._reject(type + ' message too large (' + size + ' > ' + typeLimit + ')');
     this.stats.validated++;
+    return { valid: true, size };
+  }
+
+  /**
+   * Type-aware payload size governance — meaningful only where the type
+   * is actually known: the plaintext structure stage and the post-decrypt
+   * ANNEX dispatch. Measures the serialized plaintext envelope.
+   */
+  validatePayloadSize(message, type = 'gossip') {
+    let size;
+    try { size = JSON.stringify(message).length; } catch { return { valid: true }; }
+    const typeLimit = this.limits.maxPayloadSizes[type] || this.limits.maxPayloadSizes.gossip;
+    if (size > typeLimit) {
+      return this._reject(type + ' payload too large (' + size + ' > ' + typeLimit + ')');
+    }
     return { valid: true, size };
   }
 
   validateStructure(message, type = 'gossip') {
     if (message === null || message === undefined) return this._reject('Message is null or undefined');
     if (typeof message !== 'object') return this._reject('Expected object, got ' + typeof message);
+    const sizeCheck = this.validatePayloadSize(message, type);
+    if (!sizeCheck.valid) return sizeCheck;
     const depthCheck = this._checkDepth(message, 0);
     if (!depthCheck.valid) return depthCheck;
     const requiredCheck = this._checkRequiredFields(message, type);

@@ -3962,6 +3962,7 @@ export class YakmeshNode {
     const dataDir = join(import.meta.dirname, '..', 'data');
     this.updateTransfer = new UpdateTransfer({
       mesh: this.mesh,
+      tmeEncoder: this.tmeEncoder,
       packageDir: join(dataDir, 'packages'),
       stagingDir: join(dataDir, 'pending-update'),
     });

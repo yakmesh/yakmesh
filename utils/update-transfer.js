@@ -1,70 +1,97 @@
 /**
- * UPDATE TRANSFER — package fetch/serve over the mesh
+ * UPDATE TRANSFER — consented upgrade delivery over TME
  *
  * The "get the bytes" half of the update pipeline. An announcer stages
  * packages under data/packages/<sha256>.zip; a node that has opted in
- * (operator accepted the offer) pulls it in chunks from the announcer
- * via direct sendTo messages — never gossip-flooded.
+ * (operator accepted the offer) pulls it from the announcer.
  *
- * Wire protocol (direct messages, ANNEX-encrypted in transit):
- *   fetcher → announcer:  update:fetch  {transferId, packageSha256}
- *   announcer → fetcher:  update:chunk  {transferId, seq, total, data:b64}
- *   announcer → fetcher:  update:done   {transferId, packageSha256}
- *   announcer → fetcher:  update:error  {transferId, error}
+ * ARCHITECTURE (2026-12-03 rewrite — design-intent correction):
+ * Bulk bytes ride TME — Temporal Mesh Encoding — the mesh's designed
+ * resilient bulk substrate, NOT ad-hoc fire-and-forget messages. TME's
+ * founding principle is "time IS the redundancy dimension": slices are
+ * self-verifying, sequence-numbered, and hash-chained, so delivery is
+ * order-independent by construction; loss is healed across time by the
+ * designed restoration path — TME_RECONSTRUCT — not prevented by pacing
+ * or rate limits.
  *
- * Integrity is end-to-end: the fetcher verifies SHA-256 of the assembled
- * bytes against packageSha256 from the signed proposal. Serving bytes to
- * any verified same-network peer is safe — a tampered package fails the
- * hash check at receipt (and a wrong-codebase package yields a different
- * network anyway; it cannot impersonate, only fail to peer).
+ * A consented upgrade gets FULL FLOW — consent IS the authorization.
+ * No rate limiting applies to the transfer, ever. The previous chunked
+ * fire-and-forget implementation died wholesale to reorder inversion
+ * during the crypto-bound flood (measured 2026-12-03: chunks 0-109
+ * arrived intact, then the stream died whole while ANNEX dropped
+ * 1,100+ envelopes/minute as stale-sequence). On TME, reordering is
+ * irrelevant: every slice carries its own position and proof.
+ *
+ * Restoration follows the established deterministic-streamId pattern
+ * (as used by claim durability): the stream id is derived as
+ * `upx-<transferId>` on both sides, and the fetcher heals holes with
+ * TME_RECONSTRUCT carrying exactly the missing sequence numbers. The
+ * reconstruction response leads with fresh metadata — so metadata loss
+ * is not a special case at all, it is healed by the same path.
+ *
+ * Wire protocol:
+ *   fetcher → announcer:  update:fetch     {transferId, packageSha256}
+ *   announcer → fetcher:  TME_SLICE         metadata then slices (full flow)
+ *   fetcher → announcer:  TME_RECONSTRUCT   {streamId, sequences:[...]}
+ *   announcer → fetcher:  update:error      {transferId, error}
+ *
+ * Integrity is layered: each slice self-verifies (temporalHash), the
+ * chain proves ordering completeness (prevTemporalHash linkage), and the
+ * fetcher verifies SHA-256 of the assembled package against the signed
+ * proposal's packageSha256 — end-to-end, exact bytes or failure.
  */
 
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createLogger } from './logger.js';
 import { jUpdate } from '../mesh/yakos-journal.js';
+import { MandalaMessageTypes } from '../mesh/network.js';
 
 const log = createLogger('mesh:update-transfer');
 
-// ANNEX serializes ciphertext as hex (2×) around b64 JSON (4/3×) plus
-// ~18KB signature/cert overhead (ML-DSA sig + tribhuj cert, hex).
-// Wire string ≈ 2.67×CHUNK + 18KB must stay < 100KB (maxStringLength):
-// 20KB chunk → ~90KB wire. ~950 msgs for 19MB — fine over LAN with pacing.
-const CHUNK_BYTES = 20 * 1024;
-// Whole-transfer timeout scales with package size — a fixed window is
-// mathematically impossible for large packages (2026-12-02: 36MB could
-// not finish even at unlimited rate inside 120s of mesh-time). Budget
-// ~100 chunks/sec-equivalent with a 2-minute floor.
-const FETCH_TIMEOUT_FLOOR_MS = 120000;
-const IDLE_TIMEOUT_MS = 30000;         // between chunks
+// Sizing: 160KB slices → a 36MB package is 225 slices (TME cap is 256).
+// Wire cost per slice ≈ 8/3×data + ~20KB PQ overhead ≈ 450KB — under the
+// 1MB maxMessageSize with 2× margin. Few large slices minimize per-message
+// ML-DSA sign/verify operations (the CPU inversion pressure that killed
+// the flood path): 225 crypto ops for the whole transfer vs 1,798 before.
+const TME_SLICE_BYTES = 160 * 1024;
+const SERVE_TTL_MS = 15 * 60 * 1000;   // how long the encoded stream stays available for repair
+const FETCH_DEADLINE_MS = 10 * 60 * 1000;
+const REPAIR_QUIET_MS = 3000;          // silence before requesting missing slices
+const REPEAT_REPAIR_MS = 6000;         // re-request cadence while holes remain
 
 export const UPDATE_MSG = {
   FETCH: 'update:fetch',
-  CHUNK: 'update:chunk',
-  DONE: 'update:done',
   ERROR: 'update:error',
 };
 
 export class UpdateTransfer {
   /**
    * @param {Object} opts
-   * @param {Object} opts.mesh    - MandalaNetwork (sendTo + on)
+   * @param {Object} opts.mesh       - MandalaNetwork (sendTo + on)
+   * @param {Object} opts.tmeEncoder - TemporalMeshEncoder (the mesh's instance)
    * @param {string} opts.packageDir - dir holding staged <sha256>.zip files
    * @param {string} opts.stagingDir - dir for fetched pending-update pkg
    */
-  constructor({ mesh, packageDir, stagingDir }) {
+  constructor({ mesh, tmeEncoder, packageDir, stagingDir }) {
     this.mesh = mesh;
+    this.tmeEncoder = tmeEncoder;
     this.packageDir = packageDir;
     this.stagingDir = stagingDir;
-    this._pendingFetches = new Map();  // transferId -> {chunks, resolve, ...}
-    this._serving = new Map();         // transferId -> AbortController-ish
+    this._pendingFetches = new Map();  // transferId -> fetch state
+    this._streamBindings = new Map();  // streamId -> transferId
 
     for (const t of Object.values(UPDATE_MSG)) {
       this.mesh.on(t, (msg, ws, from) => this._handle(t, msg, from));
     }
+    // Parallel-track TME slices for upgrade streams. The transport's own
+    // handler independently feeds the encoder (its telemetry accounting is
+    // untouched); this listener gives the transfer layer its completion
+    // and repair view.
+    this.mesh.on(MandalaMessageTypes.TME_SLICE, (msg, ws, from) => this._handleTmeSlice(msg, from));
   }
 
   // ----------------------------------------------------------
@@ -88,6 +115,10 @@ export class UpdateTransfer {
     return existsSync(join(this.packageDir, `${packageSha256}.zip`));
   }
 
+  _streamIdFor(transferId) {
+    return `upx-${transferId}`;
+  }
+
   async _serve(transferId, requester, packageSha256) {
     const file = join(this.packageDir, `${packageSha256}.zip`);
     if (!existsSync(file)) {
@@ -98,33 +129,57 @@ export class UpdateTransfer {
       return;
     }
 
-    const size = statSync(file).size;
-    const total = Math.ceil(size / CHUNK_BYTES);
-    log.info('UPDATE: serving package', {
-      to: requester.slice(-8), sha256: packageSha256.slice(0, 12), total,
-    });
-    jUpdate('serve start', `to=${requester.slice(-8)} sha=${packageSha256.slice(0, 12)} chunks=${total} bytes=${size}`);
-
-    const stream = createReadStream(file, { highWaterMark: CHUNK_BYTES });
-    let seq = 0;
+    const bytes = await readFile(file);
+    const streamId = this._streamIdFor(transferId);
+    let encoded;
     try {
-      for await (const chunk of stream) {
-        this.mesh.sendTo(requester, {
-          type: UPDATE_MSG.CHUNK,
-          transferId, seq, total,
-          data: chunk.toString('base64'),
-        });
-        seq++;
-        // Pace the stream — 400+ back-to-back sends would starve the
-        // event loop and overrun the receiver's processing.
-        if (seq % 16 === 0) await new Promise(r => setTimeout(r, 25));
-      }
-      this.mesh.sendTo(requester, { type: UPDATE_MSG.DONE, transferId, packageSha256 });
+      encoded = this.tmeEncoder.encode(bytes, {
+        streamId,
+        sliceSize: TME_SLICE_BYTES,
+        baseTimestamp: BigInt(Date.now()) * 1000000n,
+      });
     } catch (err) {
       this.mesh.sendTo(requester, {
-        type: UPDATE_MSG.ERROR, transferId, error: err.message,
+        type: UPDATE_MSG.ERROR, transferId,
+        error: `encode failed: ${err.message}`,
       });
+      return;
     }
+
+    // The encoder's outboundStreams registry is what the TME_RECONSTRUCT
+    // handler serves from — retention IS the encoder's own design. We only
+    // schedule its cleanup so repaired-but-forgotten streams don't linger.
+    const cleanup = setTimeout(() => {
+      this.tmeEncoder.outboundStreams?.delete(streamId);
+    }, SERVE_TTL_MS);
+    cleanup.unref?.();
+
+    log.info('UPDATE: serving package over TME', {
+      to: requester.slice(-8), sha256: packageSha256.slice(0, 12),
+      slices: encoded.slices.length, bytes: bytes.length,
+    });
+    jUpdate('serve start', `to=${requester.slice(-8)} sha=${packageSha256.slice(0, 12)} slices=${encoded.slices.length} bytes=${bytes.length} substrate=tme`);
+
+    // Metadata first — the receiver initializes its stream from it. If it
+    // is lost, restoration re-serves it: healing is the design, so no
+    // defensive duplication here.
+    this.mesh.sendTo(requester, {
+      type: MandalaMessageTypes.TME_SLICE,
+      metadata: { ...encoded.metadata, streamId },
+      slice: null,
+    });
+
+    // FULL FLOW — consent is the authorization; no pacing, no rate limit.
+    // setImmediate yields are cooperative event-loop hygiene only (zero
+    // delay cost), keeping the node responsive while the flood dispatches.
+    for (let i = 0; i < encoded.slices.length; i++) {
+      this.mesh.sendTo(requester, {
+        type: MandalaMessageTypes.TME_SLICE,
+        slice: encoded.slices[i],
+      });
+      if (i % 8 === 7) await new Promise(r => setImmediate(r));
+    }
+    jUpdate('serve dispatched', `to=${requester.slice(-8)} sha=${packageSha256.slice(0, 12)} slices=${encoded.slices.length}`);
   }
 
   // ----------------------------------------------------------
@@ -140,17 +195,20 @@ export class UpdateTransfer {
   fetchPackage(fromNodeId, packageSha256) {
     return new Promise((resolve, reject) => {
       const transferId = randomBytes(8).toString('hex');
+      const streamId = this._streamIdFor(transferId);
       const state = {
         resolve, reject, fromNodeId, packageSha256,
-        chunks: new Map(), total: null,
-        deadline: null, // armed below, scaled to package size
-        idle: null,
+        transferId, streamId,
+        slices: new Map(),   // seq -> serialized slice
+        totalSlices: null,
+        deadline: setTimeout(() => this._fail(transferId, 'transfer timeout'), FETCH_DEADLINE_MS),
+        repairTimer: null,
       };
-      // Initial deadline at the floor — re-armed scaled-to-size when the
-      // first chunk reveals the true total (the fetcher can't know the
-      // package size before bytes arrive).
-      state.deadline = setTimeout(() => this._fail(transferId, 'transfer timeout'), FETCH_TIMEOUT_FLOOR_MS);
       this._pendingFetches.set(transferId, state);
+      // Deterministic streamId binding — the claim-durability pattern:
+      // both sides derive the same identity, so slices are tracked even
+      // if they land before the stream's metadata does.
+      this._streamBindings.set(streamId, transferId);
       this.mesh.sendTo(fromNodeId, {
         type: UPDATE_MSG.FETCH, transferId, packageSha256,
       });
@@ -161,14 +219,13 @@ export class UpdateTransfer {
     const st = this._pendingFetches.get(transferId);
     if (!st) return;
     clearTimeout(st.deadline);
-    clearTimeout(st.idle);
+    clearTimeout(st.repairTimer);
     this._pendingFetches.delete(transferId);
-    // Journal the failure WITH progress — "idle timeout" alone hides the
-    // difference between a refusal (0 chunks) and a stall (n of total).
-    const have = st.chunks.size;
-    const highest = have ? Math.max(...st.chunks.keys()) : -1;
+    this._streamBindings.delete(st.streamId);
+    const have = st.slices.size;
+    const highest = have ? Math.max(...st.slices.keys()) : -1;
     jUpdate(`fetch failed: ${error}`,
-      `from=${String(st.fromNodeId).slice(-8)} received=${have}/${st.total ?? '?'} highestSeq=${highest} sha=${st.packageSha256.slice(0, 12)}`);
+      `from=${String(st.fromNodeId).slice(-8)} received=${have}/${st.totalSlices ?? '?'} highestSeq=${highest} sha=${st.packageSha256.slice(0, 12)} substrate=tme`);
     st.reject(new Error(`update fetch failed: ${error}`));
   }
 
@@ -176,13 +233,26 @@ export class UpdateTransfer {
     const st = this._pendingFetches.get(transferId);
     if (!st) return;
     clearTimeout(st.deadline);
-    clearTimeout(st.idle);
+    clearTimeout(st.repairTimer);
     this._pendingFetches.delete(transferId);
+    this._streamBindings.delete(st.streamId);
 
     try {
-      const bytes = Buffer.concat(
-        Array.from({ length: st.total }, (_, i) => st.chunks.get(i))
-      );
+      // Assemble in sequence order, verifying the temporal hash chain —
+      // continuity proves no slice was substituted or repositioned.
+      const ordered = [];
+      for (let i = 0; i < st.totalSlices; i++) {
+        const slice = st.slices.get(i);
+        if (!slice) throw new Error(`slice ${i} missing at assembly`);
+        if (i > 0) {
+          const prev = st.slices.get(i - 1);
+          if (slice.prevTemporalHash !== prev.temporalHash) {
+            throw new Error(`temporal chain broken at slice ${i}`);
+          }
+        }
+        ordered.push(Buffer.from(slice.data, 'base64'));
+      }
+      const bytes = Buffer.concat(ordered);
       const actual = createHash('sha256').update(bytes).digest('hex');
       if (actual !== st.packageSha256) {
         throw new Error(`package hash mismatch: got ${actual.slice(0, 16)}…`);
@@ -190,49 +260,113 @@ export class UpdateTransfer {
       await mkdir(this.stagingDir, { recursive: true });
       const path = join(this.stagingDir, 'package.zip');
       await writeFile(path, bytes);
-      jUpdate('fetch complete', `from=${String(st.fromNodeId).slice(-8)} chunks=${st.total} bytes=${bytes.length} sha=${actual.slice(0, 12)}`);
+      jUpdate('fetch complete', `from=${String(st.fromNodeId).slice(-8)} slices=${st.totalSlices} bytes=${bytes.length} sha=${actual.slice(0, 12)} substrate=tme`);
       st.resolve({ path, packageSha256: actual, size: bytes.length });
     } catch (err) {
       st.reject(err);
     }
   }
 
+  /**
+   * Repair loop — the redundancy dimension at work. After a quiet period
+   * (the initial flood has either landed or not), compute the holes and
+   * heal them through the designed restoration path: TME_RECONSTRUCT
+   * carrying exactly the missing sequences. The response leads with fresh
+   * metadata, so this same loop heals a lost-metadata stream too — once
+   * any reconstruct reply lands, totalSlices is known and convergence
+   * proceeds. Repeats until complete or deadline.
+   */
+  _armRepair(transferId) {
+    const st = this._pendingFetches.get(transferId);
+    if (!st) return;
+    clearTimeout(st.repairTimer);
+    st.repairTimer = setTimeout(() => {
+      const cur = this._pendingFetches.get(transferId);
+      if (!cur) return;
+
+      let sequences;
+      if (cur.totalSlices === null) {
+        // Metadata never arrived — an empty sequences set is a
+        // metadata-only repair request: the response leads with fresh
+        // metadata (re-initializing the stream) and re-serves nothing.
+        sequences = [];
+      } else {
+        sequences = [];
+        for (let i = 0; i < cur.totalSlices; i++) {
+          if (!cur.slices.has(i)) sequences.push(i);
+        }
+        if (sequences.length === 0) {
+          this._complete(transferId);
+          return;
+        }
+      }
+
+      jUpdate('fetch repair request',
+        `transfer=${transferId.slice(0, 8)} missing=${cur.totalSlices === null ? 'meta' : sequences.length}/${cur.totalSlices ?? '?'} have=${cur.slices.size}`);
+      this.mesh.sendTo(cur.fromNodeId, {
+        type: MandalaMessageTypes.TME_RECONSTRUCT,
+        streamId: cur.streamId,
+        sequences,
+      });
+      // Keep healing on a cadence while holes remain.
+      cur.repairTimer = setTimeout(() => this._armRepair(transferId), REPEAT_REPAIR_MS);
+    }, REPAIR_QUIET_MS);
+  }
+
   // ----------------------------------------------------------
   // Message routing
   // ----------------------------------------------------------
+
+  _handleTmeSlice(msg, from) {
+    if (!msg || typeof msg !== 'object') return;
+
+    // Stream metadata — binding is by deterministic streamId, so both the
+    // initial lead and any reconstruction re-lead initialize the view.
+    if (msg.metadata?.streamId) {
+      const transferId = this._streamBindings.get(msg.metadata.streamId);
+      if (transferId) {
+        const st = this._pendingFetches.get(transferId);
+        if (st && from === st.fromNodeId) {
+          st.totalSlices = msg.metadata.totalSlices;
+        }
+      }
+    }
+
+    const slice = msg.slice;
+    if (!slice || typeof slice.sequenceNumber !== 'number') return;
+    const bound = this._streamBindings.get(slice.streamId);
+    if (!bound) return;
+    const st = this._pendingFetches.get(bound);
+    if (!st || from !== st.fromNodeId) return;
+
+    if (!st.slices.has(slice.sequenceNumber)) {
+      st.slices.set(slice.sequenceNumber, slice);
+      if (st.totalSlices !== null && st.slices.size === st.totalSlices) {
+        this._complete(bound);
+        return;
+      }
+    }
+    // Every arrival re-arms the repair quiet window — holes are only
+    // requested once the flood has had its chance to land.
+    this._armRepair(bound);
+  }
 
   _handle(type, msg, from) {
     if (!msg || typeof msg !== 'object') return;
 
     if (type === UPDATE_MSG.FETCH) {
-      // Only serve connected peers — sendTo reply implies verified peer
       if (!msg.transferId || !msg.packageSha256) return;
-      this._serve(msg.transferId, from, msg.packageSha256).catch(() => { });
+      this._serve(msg.transferId, from, msg.packageSha256).catch((err) => {
+        log.warn('UPDATE: serve failed', { error: err.message });
+      });
       return;
     }
 
-    const st = this._pendingFetches.get(msg.transferId);
-    if (!st || from !== st.fromNodeId) return;
-
-    if (type === UPDATE_MSG.CHUNK) {
-      if (typeof msg.seq !== 'number' || typeof msg.total !== 'number' || !msg.data) return;
-      if (st.total === null) {
-        // First chunk reveals the true size — re-arm the whole-transfer
-        // deadline scaled to it (~100 chunks/sec-equivalent budget, floor
-        // already covers small packages).
-        st.total = msg.total;
-        const scaled = Math.max(FETCH_TIMEOUT_FLOOR_MS, Math.ceil(msg.total / 100) * 2000);
-        clearTimeout(st.deadline);
-        st.deadline = setTimeout(() => this._fail(msg.transferId, 'transfer timeout'), scaled);
+    if (type === UPDATE_MSG.ERROR) {
+      const st = this._pendingFetches.get(msg.transferId);
+      if (st && from === st.fromNodeId) {
+        this._fail(msg.transferId, msg.error || 'remote error');
       }
-      st.chunks.set(msg.seq, Buffer.from(msg.data, 'base64'));
-      clearTimeout(st.idle);
-      st.idle = setTimeout(() => this._fail(msg.transferId, 'idle timeout'), IDLE_TIMEOUT_MS);
-      if (st.chunks.size === st.total) this._complete(msg.transferId);
-    } else if (type === UPDATE_MSG.DONE) {
-      if (st.chunks.size === st.total) this._complete(msg.transferId);
-    } else if (type === UPDATE_MSG.ERROR) {
-      this._fail(msg.transferId, msg.error || 'remote error');
     }
   }
 }

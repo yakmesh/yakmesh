@@ -302,9 +302,15 @@ export function wireTmeTransport({ mesh, encoder, nodeId, log: externalLog }) {
       slice: null,
     });
 
-    // Send all slices we have
+    // Send slices we hold. A request carrying `sequences` asks for
+    // exactly those positions — targeted repair for bulk streams, where
+    // re-serving an entire stream to heal a few holes would amplify the
+    // very congestion that caused them. No `sequences` = full re-serve
+    // (original telemetry semantics).
+    const wanted = Array.isArray(msg.sequences) ? new Set(msg.sequences) : null;
     let sent = 0;
-    for (const [_seq, slice] of stream.slices) {
+    for (const [seq, slice] of stream.slices) {
+      if (wanted && !wanted.has(seq)) continue;
       mesh.sendTo(senderNodeId, {
         type: MandalaMessageTypes.TME_SLICE,
         slice: slice.serialize(),
@@ -315,6 +321,7 @@ export function wireTmeTransport({ mesh, encoder, nodeId, log: externalLog }) {
     log.info('TME transport: sent reconstruction data', {
       stream: streamId.slice(0, 12),
       slices: sent,
+      targeted: wanted ? wanted.size : 'full',
       to: senderNodeId.slice(0, 12),
     });
   });
