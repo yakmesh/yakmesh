@@ -521,6 +521,7 @@ export class ValidationOracle {
       'ecosystem.config.json',// Per-host pm2 env — deployment config, not codebase
       'update-docs-nav.cjs',  // Dev script
       'convert-tests.cjs',    // Dev utility
+      'tree-generation.json',  // Runtime mutation marker — per-machine state, never codebase
     ];
 
     // Filename prefix patterns to EXCLUDE (dev/test/audit scripts)

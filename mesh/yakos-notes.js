@@ -233,3 +233,25 @@ export async function notifyUpgradeRollback({ reason } = {}) {
     expire_ms: 30 * 60 * 1000,
   });
 }
+
+/**
+ * Notify that dependent services were restarted onto a new deployment.
+ * Dependents (units embedding the shared mesh tree — c2c and kin) must
+ * move in lockstep with the node or the machine speaks two dialects at
+ * once. When the supervisor restarts them after a swap or rollback, the
+ * operator sees it — silence here was how the 2026-12-02 fracture went
+ * unnoticed until log archaeology found it.
+ *
+ * @param {object} info — { units: string[], direction: 'upgrade'|'rollback' }
+ */
+export async function notifyDependentRestart({ units = [], direction = 'upgrade' } = {}) {
+  if (!units.length) return false;
+  const list = units.map((u) => clean(u, 48)).join(', ');
+  return postNote({
+    app: 'yakmesh',
+    summary: `mesh dependents restarted — ${clean(direction, 16)}`,
+    body: `${units.length} dependent service${units.length === 1 ? '' : 's'} restarted onto the ${direction === 'rollback' ? 'restored previous' : 'new'} deployment: ${list}. Dependents embed the shared mesh tree and must move in lockstep with the node.`,
+    urgency: 1,
+    expire_ms: 10 * 60 * 1000,
+  });
+}

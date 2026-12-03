@@ -83,6 +83,9 @@ const SOURCE_EXTENSIONS = new Set([
 const EXCLUDE_FILES = new Set([
   'package-lock.json',
   '.env',
+  // Runtime mutation marker — written by the supervisor before every
+  // legitimate swap/rollback; locking it would block the deployment itself.
+  'tree-generation.json',
 ]);
 
 // Identity/security files that need extra protection (chmod 400)
@@ -122,6 +125,7 @@ export class TamperEvent {
  */
 export class CodebaseLock extends EventEmitter {
   #handles = [];
+  #outlierExitArmed = false;
   #locked = false;
   #rootDir = null;
   #isWindows = process.platform === 'win32';
@@ -405,6 +409,68 @@ export class CodebaseLock extends EventEmitter {
   }
 
   /**
+   * Deployment-mutation coherence — the outlier enforcement.
+   *
+   * A mass mutation of the tree is exactly two things in this universe:
+   * a legitimate deployment moving on (supervisor swap/rollback — always
+   * preceded by a fresh tree-generation.json marker at the root), or an
+   * attacker mass-overwriting source. The response diverges sharply:
+   *
+   *   marker present + fresh → the deployment has MOVED ON without this
+   *   process. In-memory modules are the old generation; every second it
+   *   keeps running it fractures the machine's dialect against its own
+   *   upgraded siblings. The only coherent act is to bow out — systemd
+   *   or the supervisor respawns the process onto the new tree. Exit 42,
+   *   loud log, small delay so the mutation storm can settle and the
+   *   log line actually flushes.
+   *
+   *   no marker → genuine tamper. The in-memory image is still the TRUE
+   *   code — exiting hands the attacker a free DoS, and worse, a restart
+   *   would boot the poisoned tree. Alarm semantics stay as they were:
+   *   scream in the journal, keep running, never bless the disk.
+   *
+   * THREAT MODEL, honestly: the marker is not cryptographic proof. An
+   * attacker with tree-write access can forge it — but that access already
+   * permits far worse than influencing how a dying process exits. The
+   * mass-mutation gate (>3 events in the burst window) means single-file
+   * tamper plus a forged marker does NOT trigger the exit path. Boot-time
+   * validation (manifest vs oracle selfHash) is the separate lane that
+   * adjudicates what the NEXT generation may run; this mechanism only
+   * governs how the CURRENT stale generation bows out.
+   *
+   * YAKMESH_OUTLIER_EXIT=0 disables the exit (alarm still fires) — a
+   * debugging escape hatch, never a production posture.
+   */
+  #evaluateDeploymentMutation() {
+    if (this.#outlierExitArmed) return;  // decide once, never re-fire
+    try {
+      const markerPath = join(this.#rootDir, 'tree-generation.json');
+      if (!existsSync(markerPath)) return;
+      const marker = JSON.parse(readFileSync(markerPath, 'utf8'));
+      const ageMs = Date.now() - (marker.at || 0);
+      if (ageMs < 0 || ageMs > 5 * 60 * 1000) return;  // stale markers bless nothing
+      if (process.env.YAKMESH_OUTLIER_EXIT === '0') {
+        log.error('⚠️ DEPLOYMENT MUTATION with exit disabled — stale generation still running', {
+          direction: marker.direction, generation: marker.generation,
+        });
+        this.#outlierExitArmed = true;
+        return;
+      }
+      this.#outlierExitArmed = true;
+      log.error('🔁 DEPLOYMENT MUTATION — tree generation advanced without this process; bowing out', {
+        direction: marker.direction,
+        generation: marker.generation,
+        at: marker.isoTime,
+        exitIn: '2.5s',
+      });
+      setTimeout(() => {
+        log.error('🔁 stale generation exiting (42) — supervisor/systemd respawns onto the new tree');
+        process.exit(42);
+      }, 2500).unref?.();
+    } catch { /* a malformed marker proves nothing either way */ }
+  }
+
+  /**
    * Start file system watchdog for tampering detection
    * @private
    */
@@ -461,6 +527,7 @@ export class CodebaseLock extends EventEmitter {
               this.#burstCount = 0;
             }
             this.#burstCount++;
+            if (this.#burstCount > 3) this.#evaluateDeploymentMutation();
             if (this.#burstCount > 3) {
               if (this.#burstCount === 4) {
                 log.error('⚠️ TAMPERING BURST — further alerts suppressed for this window', {

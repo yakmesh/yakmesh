@@ -28,7 +28,7 @@
 
 import { spawn, execSync } from 'node:child_process';
 import { zipEntries, applyUpgradePackage, restoreRollback, syncDepsAfterUpgrade } from '../utils/in-place-upgrade.js';
-import { notifyUpgradeApplied, notifyUpgradeRollback } from '../mesh/yakos-notes.js';
+import { notifyUpgradeApplied, notifyUpgradeRollback, notifyDependentRestart } from '../mesh/yakos-notes.js';
 import { existsSync, readFileSync, writeFileSync, rmSync, mkdirSync, copyFileSync, readdirSync, statSync, unlinkSync, renameSync, createWriteStream, fstatSync, openSync, closeSync, chmodSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, dirname, relative } from 'node:path';
@@ -76,6 +76,74 @@ cudaLibPathFix();
 // ---------------------------------------------------------------
 // Swap machinery — shared with `yakmesh upgrade` (utils/in-place-upgrade.js)
 // ---------------------------------------------------------------
+/**
+ * Dependent propagation — services embedding the shared mesh tree must
+ * restart in lockstep with every tree mutation (swap OR rollback), or the
+ * machine speaks two dialects across its own processes. Discovery is
+ * systemd-native: any unit declaring After/Wants on the supervisor's unit
+ * surfaces in its reverse dependencies — no parallel registry to drift.
+ * try-restart never resurrects a stopped dependent. No-op everywhere
+ * systemctl isn't (Windows, dev shells) — degraded, legible, never fatal.
+ */
+/**
+ * Tree-generation marker — written at the tree root BEFORE any mutation
+ * (swap or rollback) so running processes of the previous generation can
+ * tell "the deployment is legitimately moving on" apart from tampering.
+ * Excluded from the oracle fingerprint hash (else every node diverges by
+ * generation) and from codebase locking (the supervisor must always be
+ * able to write it). NOT a cryptographic proof — the honest threat model
+ * lives in codebase-lock.js.
+ */
+function writeGenerationMarker(direction, sha) {
+  try {
+    const markerPath = join(ROOT, 'tree-generation.json');
+    let generation = 0;
+    try {
+      generation = (JSON.parse(readFileSync(markerPath, 'utf8')).generation || 0);
+    } catch { }
+    writeFileSync(markerPath, JSON.stringify({
+      generation: generation + 1,
+      direction,
+      at: Date.now(),
+      isoTime: new Date().toISOString(),
+      packageSha256: sha || null,
+    }, null, 2) + '\n');
+    try { chmodSync(markerPath, 0o644); } catch { }
+  } catch (err) {
+    console.error(`[yakmesh-run] generation marker write failed: ${err.message}`);
+  }
+}
+
+const SUPERVISOR_UNIT = process.env.YAKMESH_SUPERVISOR_UNIT || 'yakmesh.service';
+function reverseDependents() {
+  try {
+    const out = execSync(
+      `systemctl --user list-dependencies ${SUPERVISOR_UNIT} --reverse --plain --no-legend`,
+      { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split('\n')
+      .map((l) => l.trim())
+      .filter((l) => /^[a-z0-9@._-]+\.service$/i.test(l) && l !== SUPERVISOR_UNIT);
+  } catch { return []; }
+}
+
+function restartDependents(direction) {
+  const units = reverseDependents();
+  if (!units.length) return;
+  const restarted = [];
+  for (const unit of units) {
+    try {
+      execSync(`systemctl --user try-restart ${unit}`, { timeout: 15000, stdio: 'ignore' });
+      restarted.push(unit);
+      console.log(`[yakmesh-run] dependent ${unit} restarted (${direction})`);
+    } catch (err) {
+      console.error(`[yakmesh-run] dependent ${unit} restart failed: ${err.message}`);
+    }
+  }
+  if (restarted.length) {
+    notifyDependentRestart({ units: restarted, direction }).catch(() => { });
+  }
+}
+
 function applyPendingUpdate() {
   const pkg = readFileSync(PKG);
   const sha = createHash('sha256').update(pkg).digest('hex');
@@ -87,6 +155,7 @@ function applyPendingUpdate() {
     }
   }
 
+  writeGenerationMarker('upgrade', sha);
   const { overlaid, written, quarantined, rollbackDir } = applyUpgradePackage(
     zipEntries(pkg),
     { root: ROOT, dataDir: DATA, log: (m) => console.log(`[yakmesh-run] ${m}`) });
@@ -96,6 +165,8 @@ function applyPendingUpdate() {
   // Fire-and-forget: the event loop turns plenty before respawn, and
   // foreign hosts no-op inside the module.
   notifyUpgradeApplied({}).catch(() => { });
+  // lockstep: every embedding dependent moves onto the new tree now
+  restartDependents('upgrade');
   // package.json riding the overlay without a deps sync leaves the node
   // crashing on missing imports (v3.5.16 field report: @noble/ciphers).
   syncDepsAfterUpgrade(written, ROOT, (m) => console.log(`[yakmesh-run] ${m}`));
@@ -417,7 +488,9 @@ for (;;) {
   if (lastRollback && Date.now() - swapAt < BOOT_GRACE_MS) {
     console.error('[yakmesh-run] child died within grace of swap — restoring rollback');
     notifyUpgradeRollback({ reason: 'child died within boot-grace window' }).catch(() => { });
+    writeGenerationMarker('rollback');
     restoreRollback(lastRollback, ROOT);
+    restartDependents('rollback');
     rmSync(MARKER, { force: true });
     rmSync(STAGING, { recursive: true, force: true });
     process.exit(1);
@@ -435,7 +508,9 @@ for (;;) {
       // A swap whose child died inside the grace window → restore + bail.
       if (lastRollback && Date.now() - swapAt < BOOT_GRACE_MS) {
         notifyUpgradeRollback({ reason: 'child died within boot-grace window' }).catch(() => { });
+        writeGenerationMarker('rollback');
         restoreRollback(lastRollback, ROOT);
+        restartDependents('rollback');
         rmSync(MARKER, { force: true });
         rmSync(STAGING, { recursive: true, force: true });
         process.exit(1);
