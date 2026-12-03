@@ -488,7 +488,9 @@ export class GateMitm {
       // gated (Microsoft login plane does this). MITM can only fail
       // closed here: learn the host so later CONNECTs take the raw
       // tunnel, then drop this dead session so nothing queues on it.
-      if (s.socket.alpnProtocol !== 'h2' && !s.destroyed) {
+      const sock = s.socket;
+      if (!sock) { drop(); try { s.destroy(); } catch {} return; }
+      if (sock.alpnProtocol !== 'h2' && !s.destroyed) {
         this.skip.add(host);
         try { s.destroy(); } catch {}
         return;
