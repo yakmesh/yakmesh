@@ -105,7 +105,7 @@ import {
   createPhaseConfig,
   detectTimeSources,
 } from '../oracle/time-source.js';
-import { setTimeSourceConfig, getActiveConfig, getCurrentEpoch, getEpochStartTime } from '../oracle/phase-epoch.js';
+import { setTimeSourceConfig, getActiveConfig, getCurrentEpoch, getCanonicalEpoch, getEpochStartTime } from '../oracle/phase-epoch.js';
 import { aguwa } from '../mesh/aguwa.js';
 import { PulseSync, PULSE_CONFIG } from '../mesh/pulse-sync.js';
 import { withContribution, contributionMeshState, setTimeTrustProvider, setProofProvider, createNpuProofProvider, setReceiptProvider, setJobProvider, setPersistentIdentityProvider } from '../mesh/contribution.js';
@@ -1765,7 +1765,20 @@ export class YakmeshNode {
 
       // Wire JHILKE act:execute → graceful restart
       this.mesh.jhilke.on('act:execute', (data) => {
+        this._actProposed = false;  // round complete — the latch is round-scoped
         this._executeACT(data);
+      });
+
+      // Wire JHILKE act:abort → release the proposer latch. The 2026-12-02
+      // rehearsal: a phantom boot-time proposal consumed the one-shot flag
+      // and every legitimate operator proposal was silently dropped for the
+      // process's lifetime. The latch prevents CONCURRENT proposals, not
+      // future ones — a dead round must never block the network's next one.
+      this.mesh.jhilke.on('act:abort', (data) => {
+        this._actProposed = false;
+        log.warn('ACT: round aborted — proposer latch released', {
+          reason: data?.reason,
+        });
       });
     }
 
@@ -1798,7 +1811,7 @@ export class YakmeshNode {
     // Compute target epoch — operator override (rehearsal/emergency) or
     // AGUWA propagation model (Phase F)
     const epochBuffer = Number.isFinite(epochsAhead) ? epochsAhead : aguwa.getACTEpochBuffer();
-    const targetEpoch = getCurrentEpoch() + epochBuffer;
+    const targetEpoch = getCanonicalEpoch() + epochBuffer;
 
     // Create proposal via GenesisNetworkV2
     const proposal = this.genesisNetwork.proposeACT(targetEpoch);
@@ -1809,7 +1822,7 @@ export class YakmeshNode {
     log.info('ACT: Proposal gossipped to mesh', {
       targetEpoch,
       epochBuffer,
-      currentEpoch: getCurrentEpoch(),
+      currentEpoch: getCanonicalEpoch(),
     });
 
     // The proposer consents its own proposal — initiating the epoch IS
@@ -2091,7 +2104,7 @@ export class YakmeshNode {
   async _executeACT(data) {
     log.warn('ACT: ═══ EXECUTING COORDINATED TRANSITION ═══', {
       targetEpoch: data.targetEpoch,
-      currentEpoch: getCurrentEpoch(),
+      currentEpoch: getCanonicalEpoch(),
       orderParameter: aguwa.orderParameter().toFixed(3),
     });
 
@@ -2252,9 +2265,27 @@ export class YakmeshNode {
         // If they differ, code was updated since the last build → initiate ACT proposal after mesh connects.
         if (manifest.fullCodebaseHash && this.oracle?.selfHash) {
           if (manifest.fullCodebaseHash !== this.oracle.selfHash) {
-            this._actUpgradeDetected = true;
-            this._actManifestHash = manifest.fullCodebaseHash;
-            log.warn('📋 ACT: Code upgrade detected — manifest hash differs from oracle selfHash');
+            // Phantom-guard (2026-12-02 rehearsal): ANY mismatch fired a
+            // boot-time ACT proposal — including pure drift from upgrade
+            // leftovers, which consumed the proposer latch for a nonsense
+            // epoch and blocked the real one. A legitimate deployment
+            // mutation is always preceded by the supervisor's generation
+            // marker; drift and tamper never carry one. No fresh marker,
+            // no upgrade — the mismatch is alarm surface, not coordination.
+            let upgradeEvidence = false;
+            try {
+              const marker = JSON.parse(readFileSync(
+                join(import.meta.dirname, '..', 'tree-generation.json'), 'utf8'));
+              upgradeEvidence = marker.at && (Date.now() - marker.at) < 24 * 60 * 60 * 1000;
+            } catch { /* no marker — no evidence */ }
+            if (upgradeEvidence) {
+              this._actUpgradeDetected = true;
+              this._actManifestHash = manifest.fullCodebaseHash;
+              log.warn('📋 ACT: Code upgrade detected — manifest hash differs, generation marker confirms deployment');
+            } else {
+              log.warn('📋 manifest/oracle mismatch WITHOUT deployment evidence — drift or tamper, not an upgrade. No ACT proposal will fire; investigate the tree.');
+              this._actDriftDetected = true;
+            }
           }
         }
       }

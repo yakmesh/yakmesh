@@ -144,6 +144,27 @@ function getEffectiveGraceMinutes() {
  * @param {number} [timestamp] - Optional timestamp (ms), defaults to now
  * @returns {number} Current phase epoch number
  */
+/**
+ * Canonical coordination epoch — ALWAYS the network default duration,
+ * never trust-scaled.
+ *
+ * Time-trust scaling (1/2/6/12h) exists so contribution and attestation
+ * windows fit a node's time certainty — but it is fatal to NETWORK
+ * coordination: a 2h-scale node and a 6h-scale node compute epoch
+ * numbers 3× apart, so a gossiped targetEpoch means different wall-clock
+ * moments on every trust tier. The 2026-12-02 ACT rehearsal hit exactly
+ * this: phantom proposals targeting epoch 249481 while the canonical
+ * epoch was ~83159 — coordination targeting a moment that never arrives.
+ *
+ * Anything the network must agree on — ACT upgrades, coordinated
+ * transitions, cross-node deadlines — speaks canonical epochs. Anything
+ * local and trust-shaped keeps the scaled one.
+ */
+export function getCanonicalEpoch(timestamp = aguwa.now()) {
+  const hours = Math.floor(timestamp / (1000 * 60 * 60));
+  return Math.floor(hours / EPOCH_DURATION_HOURS);
+}
+
 export function getCurrentEpoch(timestamp = aguwa.now()) {
   const epochHours = getEffectiveEpochHours();
   const hours = Math.floor(timestamp / (1000 * 60 * 60));

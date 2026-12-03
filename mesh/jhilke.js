@@ -71,7 +71,7 @@ import { aguwa } from './aguwa.js';
 import * as avothBridge from '../utils/avoth-bridge.js';
 
 // Phase epoch — epoch boundaries for ACT coordination
-import { getCurrentEpoch, getEpochStartTime } from '../oracle/phase-epoch.js';
+import { getCanonicalEpoch, getEpochStartTime } from '../oracle/phase-epoch.js';
 
 const log = createLogger('mesh:jhilke');
 
@@ -99,6 +99,8 @@ const JHILKE_CONFIG = {
   // ACT state machine timing
   actPrepareMinTicks: 3,  // Minimum ticks in PREPARE before advancing to READY
   actSwitchDelayTicks: 2, // Ticks in SWITCH before executing
+  actReadyTimeoutTicks: 20, // ~10min at 30s cadence — quorum forms or the round aborts
+  actExpirySlackTicks: 10,  // post-epoch slack before a stalled round is declared dead
 };
 
 
@@ -545,6 +547,19 @@ export class JhilkeCoordinator extends EventEmitter {
   _actTick() {
     if (!this._actState) return;
 
+    // Window expiry — if the target epoch has passed beyond slack while
+    // the round is still negotiating, coordination is meaningless:
+    // executing now would desynchronize rather than coordinate. Abort so
+    // a fresh round can target a live epoch.
+    if (this._actState !== 'EXECUTING' &&
+        getCanonicalEpoch() > this._actTargetEpoch) {
+      this._actExpiryTicks = (this._actExpiryTicks || 0) + 1;
+      if (this._actExpiryTicks > JHILKE_CONFIG.actExpirySlackTicks) {
+        this._abortACT(`target epoch ${this._actTargetEpoch} expired (now ${getCanonicalEpoch()}) in state ${this._actState}`);
+        return;
+      }
+    }
+
     switch (this._actState) {
       case 'PREPARE':
         this._actPrepareTicks++;
@@ -565,6 +580,15 @@ export class JhilkeCoordinator extends EventEmitter {
       case 'READY': {
         // Broadcast our READY state — waiting for peers
         this.emit('act:state', { state: 'READY', targetEpoch: this._actTargetEpoch });
+        this._actReadyTicks = (this._actReadyTicks || 0) + 1;
+        if (this._actReadyTicks > JHILKE_CONFIG.actReadyTimeoutTicks) {
+          // The 2026-12-02 rehearsal stall: zero consenting peers meant
+          // READY(0) forever — no timeout, no expiry, no abort, and the
+          // one-shot proposer latch stayed consumed. A coordination round
+          // that cannot form quorum must DIE so the next one can live.
+          this._abortACT(`quorum timeout — ${this._actPeerStates.size} consenting peer(s) after ${this._actReadyTicks} ticks`);
+          return;
+        }
         this._checkAllReady();
         break;
       }
@@ -576,7 +600,7 @@ export class JhilkeCoordinator extends EventEmitter {
           const r = aguwa.orderParameter();
           if (r >= 0.2) {
             // Wait for epoch boundary
-            const currentEpoch = getCurrentEpoch();
+            const currentEpoch = getCanonicalEpoch();
             if (currentEpoch >= this._actTargetEpoch) {
               log.info('ACT: SWITCH terminal — executing coordinated transition', {
                 orderParameter: r.toFixed(3),
@@ -630,6 +654,34 @@ export class JhilkeCoordinator extends EventEmitter {
   /**
    * Clean up ACT state machine timers and state.
    */
+  /**
+   * Abort the ACT round — the missing death path. Every terminal
+   * failure (quorum timeout, epoch expiry) funnels here: loud log,
+   * act:abort emission so the server can reset its proposer latch and
+   * surface the failure, full cleanup. The state machine becomes
+   * re-armable — a dead round must never block the next one.
+   */
+  _abortACT(reason) {
+    log.warn('ACT: round ABORTED', {
+      reason,
+      state: this._actState,
+      targetEpoch: this._actTargetEpoch,
+      canonicalEpoch: getCanonicalEpoch(),
+    });
+    this.emit('act:abort', {
+      reason,
+      state: this._actState,
+      targetEpoch: this._actTargetEpoch,
+    });
+    this._actState = null;
+    this._actTargetEpoch = null;
+    this._actPrepareTicks = 0;
+    this._actReadyTicks = 0;
+    this._actExpiryTicks = 0;
+    if (this._actPeerStates) this._actPeerStates.clear();
+    this._cleanupACT();
+  }
+
   _cleanupACT() {
     if (this._actTimer) {
       clearInterval(this._actTimer);

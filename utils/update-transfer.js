@@ -33,7 +33,11 @@ const log = createLogger('mesh:update-transfer');
 // Wire string ≈ 2.67×CHUNK + 18KB must stay < 100KB (maxStringLength):
 // 20KB chunk → ~90KB wire. ~950 msgs for 19MB — fine over LAN with pacing.
 const CHUNK_BYTES = 20 * 1024;
-const FETCH_TIMEOUT_MS = 120000;       // whole-transfer timeout
+// Whole-transfer timeout scales with package size — a fixed window is
+// mathematically impossible for large packages (2026-12-02: 36MB could
+// not finish even at unlimited rate inside 120s of mesh-time). Budget
+// ~100 chunks/sec-equivalent with a 2-minute floor.
+const FETCH_TIMEOUT_FLOOR_MS = 120000;
 const IDLE_TIMEOUT_MS = 30000;         // between chunks
 
 export const UPDATE_MSG = {
@@ -137,9 +141,13 @@ export class UpdateTransfer {
       const state = {
         resolve, reject, fromNodeId, packageSha256,
         chunks: new Map(), total: null,
-        deadline: setTimeout(() => this._fail(transferId, 'transfer timeout'), FETCH_TIMEOUT_MS),
+        deadline: null, // armed below, scaled to package size
         idle: null,
       };
+      // Initial deadline at the floor — re-armed scaled-to-size when the
+      // first chunk reveals the true total (the fetcher can't know the
+      // package size before bytes arrive).
+      state.deadline = setTimeout(() => this._fail(transferId, 'transfer timeout'), FETCH_TIMEOUT_FLOOR_MS);
       this._pendingFetches.set(transferId, state);
       this.mesh.sendTo(fromNodeId, {
         type: UPDATE_MSG.FETCH, transferId, packageSha256,
@@ -199,7 +207,15 @@ export class UpdateTransfer {
 
     if (type === UPDATE_MSG.CHUNK) {
       if (typeof msg.seq !== 'number' || typeof msg.total !== 'number' || !msg.data) return;
-      st.total = msg.total;
+      if (st.total === null) {
+        // First chunk reveals the true size — re-arm the whole-transfer
+        // deadline scaled to it (~100 chunks/sec-equivalent budget, floor
+        // already covers small packages).
+        st.total = msg.total;
+        const scaled = Math.max(FETCH_TIMEOUT_FLOOR_MS, Math.ceil(msg.total / 100) * 2000);
+        clearTimeout(st.deadline);
+        st.deadline = setTimeout(() => this._fail(msg.transferId, 'transfer timeout'), scaled);
+      }
       st.chunks.set(msg.seq, Buffer.from(msg.data, 'base64'));
       clearTimeout(st.idle);
       st.idle = setTimeout(() => this._fail(msg.transferId, 'idle timeout'), IDLE_TIMEOUT_MS);
