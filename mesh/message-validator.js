@@ -27,7 +27,15 @@ export const SIZE_LIMITS = {
   // Gossip carries stacked PQ material (heartbeat sig + rumor sig + TRIBHUJ
   // sig/pubkey + ANNEX envelope sig ≈ 27KB before payload) — a 64KB cap sized
   // for ECDSA-era signatures rejects legitimate signed traffic.
-  maxPayloadSizes: { gossip: 256 * 1024, handshake: 8 * 1024, listing: 128 * 1024, data: 512 * 1024, tme_slice: 512 * 1024, replicate: 512 * 1024 },
+  // ANNEX is a container, not a content class: the type it carries lives
+  // inside the ciphertext, so the envelope cap must admit the largest
+  // legitimate inner payload (tme_slice/data at 512KB) plus PQ envelope
+  // overhead — inner-type governance still applies post-decrypt where the
+  // type is actually known. Measured against the gossip fallback instead,
+  // the designed data-class allowance is unreachable through the encrypted
+  // channel (2026-12-03 round-7: 451KB upgrade slices — correctly sized at
+  // 8/3× + ~20KB PQ per update-transfer.js — rejected wholesale).
+  maxPayloadSizes: { gossip: 256 * 1024, handshake: 8 * 1024, listing: 128 * 1024, data: 512 * 1024, tme_slice: 512 * 1024, replicate: 512 * 1024, annex: 576 * 1024 },
   maxDepth: 10,
   maxArrayLength: 1000,
   maxStringLength: 100000,
@@ -74,7 +82,7 @@ export class MessageValidator {
     if (typeof message !== 'object') return this._reject('Expected object, got ' + typeof message);
     const sizeCheck = this.validatePayloadSize(message, type);
     if (!sizeCheck.valid) return sizeCheck;
-    const depthCheck = this._checkDepth(message, 0);
+    const depthCheck = this._checkDepth(message, 0, this._stringCapFor(type));
     if (!depthCheck.valid) return depthCheck;
     const requiredCheck = this._checkRequiredFields(message, type);
     if (!requiredCheck.valid) return requiredCheck;
@@ -82,21 +90,30 @@ export class MessageValidator {
     return { valid: true };
   }
 
-  _checkDepth(obj, depth) {
+  // Type-aware string ceiling — a string can never legitimately exceed
+  // the payload class its own message belongs to. The flat 100KB cap
+  // made bulk-transfer ciphertext strings (one large string BY DESIGN)
+  // unreachable even when the class cap admitted them — the second seam
+  // of 2026-12-03 round-7.
+  _stringCapFor(type) {
+    return this.limits.maxPayloadSizes[type] || this.limits.maxPayloadSizes.gossip;
+  }
+
+  _checkDepth(obj, depth, stringCap = this.limits.maxStringLength) {
     if (depth > this.limits.maxDepth) return this._reject('Message nesting too deep');
     if (Array.isArray(obj)) {
       if (obj.length > this.limits.maxArrayLength) return this._reject('Array too long');
       for (const item of obj) {
         if (typeof item === 'object' && item !== null) {
-          const check = this._checkDepth(item, depth + 1);
+          const check = this._checkDepth(item, depth + 1, stringCap);
           if (!check.valid) return check;
         }
       }
     } else if (typeof obj === 'object' && obj !== null) {
       for (const value of Object.values(obj)) {
-        if (typeof value === 'string' && value.length > this.limits.maxStringLength) return this._reject('String too long');
+        if (typeof value === 'string' && value.length > stringCap) return this._reject('String too long');
         if (typeof value === 'object' && value !== null) {
-          const check = this._checkDepth(value, depth + 1);
+          const check = this._checkDepth(value, depth + 1, stringCap);
           if (!check.valid) return check;
         }
       }
