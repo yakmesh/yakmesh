@@ -1985,16 +1985,17 @@ export class MandalaNetwork {
         }
       }
 
-      // Per-peer message rate limit (trust-scaled; deny-only — no violation
-      // accrual so legit reconcile bursts don't escalate to bans)
-      // update:* exempt — consent-driven upgrade transfers are rare, signed,
-      // and peer-authenticated; the transfer layer validates transferIds so
-      // junk dies at a map lookup. The 2026-12-02 rehearsal proved the base
-      // limits mathematically fatal: 36MB = ~1800 chunks vs 500/min — the
-      // transfer could not complete even before its own timeout. Rate control
-      // for transfers lives in the transfer's own pacing, where it belongs.
-      const _isUpdateTransfer = typeof msg.type === 'string' && msg.type.startsWith('update:');
-      const rateCheck = _isUpdateTransfer ? { allowed: true } : this.rateLimiter.checkMessage(senderNodeId || ws._clientIp || 'unknown', senderNodeId || null);
+      // Message-rate limiting guards the door, not the room: it exists for
+      // connection-flood DDoS — UNauthenticated traffic. A handshake-verified
+      // peer is inside by consent of both ends; bulk flows it legitimately
+      // drives (upgrade transfers above all — a consented upgrade downloads
+      // the full package, no governor) must never throttle. Misbehaving
+      // authenticated peers are a KARMA/verification problem, not a flood
+      // vector. The 2026-12-03 failure proved the dead-end of type-matching:
+      // everything rides annex envelopes, so the outer type is never the
+      // content type — authentication state is the only honest key.
+      const _authenticated = !!senderNodeId;
+      const rateCheck = _authenticated ? { allowed: true } : this.rateLimiter.checkMessage(ws._clientIp || 'unknown', null);
       if (!rateCheck.allowed) {
         this._rateDropCount = (this._rateDropCount || 0) + 1;
         if (this._rateDropCount % 100 === 1) {
