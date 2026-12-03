@@ -284,11 +284,21 @@ function formatUptime(seconds) {
 // Optional adapter integration (loaded dynamically if enabled)
 let ActiveAdapter = null;
 
-// Read canonical ports from config/ports.json (single source of truth)
+// Read canonical ports from config/ports.json (single source of truth).
+// On YakOS the host registry ~/.config/yakos/ports.json outranks it —
+// ports there are CLAIMED, not hardcoded, and verifyd enforces the
+// declaration. Absent or incomplete registry entries abstain gracefully
+// to the node config (Windows/macOS/generic-Linux carry no registry).
 let _defaultPorts = { httpPort: 3080, wsPort: 9080 };
 try {
   _defaultPorts = JSON.parse(readFileSync(join(import.meta.dirname || '.', '..', 'config', 'ports.json'), 'utf8'));
 } catch { /* use hardcoded fallback */ }
+try {
+  const _yakRegistry = JSON.parse(readFileSync(join(process.env.HOME || '', '.config', 'yakos', 'ports.json'), 'utf8'));
+  const _rp = _yakRegistry?.ports || {};
+  if (Number.isInteger(_rp['yakmesh-http'])) _defaultPorts.httpPort = _rp['yakmesh-http'];
+  if (Number.isInteger(_rp['yakmesh-ws'])) _defaultPorts.wsPort = _rp['yakmesh-ws'];
+} catch { /* no YakOS registry — generic host, node config governs */ }
 
 // Default config
 const DEFAULT_CONFIG = {
