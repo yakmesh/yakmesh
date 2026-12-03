@@ -62,6 +62,15 @@ import { aguwa } from '../mesh/aguwa.js';
  */
 export const EPOCH_DURATION_HOURS = 6;
 
+// Test hook — YAKMESH_EPOCH_HOURS compresses the epoch for sandbox
+// validation rigs (fractional allowed: 0.01h = 36s epochs). PRODUCTION
+// DANGER: nodes with divergent values compute divergent epochs — the
+// exact fragmentation canonical epochs exist to kill. Never set live.
+const EPOCH_HOURS_OVERRIDE = (() => {
+  const v = parseFloat(process.env.YAKMESH_EPOCH_HOURS || '');
+  return Number.isFinite(v) && v > 0 ? v : null;
+})();
+
 /**
  * Default grace period in minutes for phase transitions
  * Can be tightened for atomic-synced nodes
@@ -127,6 +136,7 @@ export function getActiveConfig() {
  * Get effective epoch duration (respects active config)
  */
 function getEffectiveEpochHours() {
+  if (EPOCH_HOURS_OVERRIDE !== null) return EPOCH_HOURS_OVERRIDE;
   return activeConfig.epochDurationHours || EPOCH_DURATION_HOURS;
 }
 
@@ -161,14 +171,15 @@ function getEffectiveGraceMinutes() {
  * local and trust-shaped keeps the scaled one.
  */
 export function getCanonicalEpoch(timestamp = aguwa.now()) {
-  const hours = Math.floor(timestamp / (1000 * 60 * 60));
-  return Math.floor(hours / EPOCH_DURATION_HOURS);
+  const durationH = EPOCH_HOURS_OVERRIDE ?? EPOCH_DURATION_HOURS;
+  return Math.floor(timestamp / (1000 * 60 * 60 * durationH));
 }
 
 export function getCurrentEpoch(timestamp = aguwa.now()) {
   const epochHours = getEffectiveEpochHours();
-  const hours = Math.floor(timestamp / (1000 * 60 * 60));
-  return Math.floor(hours / epochHours);
+  // ms-precision: floor-nested hour division is identical math for
+  // whole-hour durations but breaks fractional sandbox epochs
+  return Math.floor(timestamp / (1000 * 60 * 60 * epochHours));
 }
 
 /**
