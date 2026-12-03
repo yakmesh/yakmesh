@@ -124,18 +124,28 @@ for (const f of files) {
 }
 const codebaseHash = bytesToHex(sha3_256(utf8ToBytes(contentParts.join('\n'))));
 
-// Try to reuse the master buildNonce if this script is being run for different packages
+// The buildNonce MUST rotate per build — it is the per-build secret in the
+// JHILKE/ANNEX key derivation, and its rotation is what makes an upgrade a
+// new cryptographic generation: sessions, bootstrap keys, and dialect
+// proofs from the previous generation become unambiguously dead. The old
+// silent-reuse behavior (2026-12-03 propagation failure: nonce identical
+// across builds, post-swap nodes holding phantom-valid sessions that
+// silently ate all rumor traffic) meant upgrades never rotated anything.
+// Explicit opt-in reuse exists for rebuilds of the SAME master content:
+// YAKMESH_REUSE_NONCE=1.
 let buildNonce = bytesToHex(randomBytes(32));
-try {
-    const masterManifestPath = join(__dirname, '..', 'data', 'manifest.json');
-    if (existsSync(masterManifestPath)) {
-        const masterManifest = JSON.parse(readFileSync(masterManifestPath, 'utf8'));
-        if (masterManifest.buildNonce) {
-            buildNonce = masterManifest.buildNonce;
+if (process.env.YAKMESH_REUSE_NONCE === '1') {
+    try {
+        const masterManifestPath = join(__dirname, '..', 'data', 'manifest.json');
+        if (existsSync(masterManifestPath)) {
+            const masterManifest = JSON.parse(readFileSync(masterManifestPath, 'utf8'));
+            if (masterManifest.buildNonce) {
+                buildNonce = masterManifest.buildNonce;
+            }
         }
+    } catch (err) {
+        // silently fallback to random
     }
-} catch (err) {
-    // silently fallback to random
 }
 
 // Build mnemonic manifest
