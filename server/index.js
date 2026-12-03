@@ -1954,6 +1954,18 @@ export class YakmeshNode {
     }
     if (!proposalAccepted) return;
 
+    // Rejection memory — an operator who rejected this exact offer has
+    // closed its window. A re-gossiped duplicate must not re-prompt:
+    // reject is terminal, not a snooze. (Abstain, by contrast, keeps the
+    // door open deliberately.)
+    const offerKey = data.packageSha256 || data.newCodeHash || data.changelog;
+    if (offerKey && this._rejectedOffers?.has(offerKey)) {
+      log.info('UPDATE: offer already rejected by operator — not re-surfacing', {
+        proposer: peerTag(origin),
+      });
+      return;
+    }
+
     this._pendingUpgradeOffer = {
       ...data,
       announcer: origin,
@@ -2000,8 +2012,9 @@ export class YakmeshNode {
       `║  Signature: ${(offer.signatureValid === true ? 'VERIFIED' : offer.signatureValid === false ? 'INVALID' : 'unverifiable (bridge down)').padEnd(47)}║`,
       `║  Announcer: ${(offer.announcerPinned ? 'PINNED' : `KARMA trust ${offer.announcerTrust?.level ?? offer.announcerTrust}`).padEnd(47)}║`,
       '╠══════════════════════════════════════════════════════════════╣',
-      '║  [Y] Accept — download new code, join new network            ║',
-      '║  [N] Decline — stay on current network                       ║',
+      '║  [Y] Accept  — download new code, join new network             ║',
+      '║  [A] Abstain — stay for now; offer stays open                  ║',
+      '║  [N] Reject  — refuse outright; window closes                  ║',
       '╚══════════════════════════════════════════════════════════════╝',
     ].join('\n');
 
@@ -2025,7 +2038,7 @@ export class YakmeshNode {
     const rl = readline.createInterface({ input: process.stdin, terminal: false });
     rl.on('line', (line) => {
       const answer = line.trim().toLowerCase();
-      if (!this._pendingUpgradeOffer || !['y', 'yes', 'n', 'no'].includes(answer)) return;
+      if (!this._pendingUpgradeOffer || !['y', 'yes', 'a', 'abstain', 'n', 'no'].includes(answer)) return;
       if (answer[0] === 'y') {
         this._acceptedUpgrade = { ...this._pendingUpgradeOffer, acceptedAt: Date.now() };
         log.warn('UPDATE: operator accepted offer (console)', {
@@ -2037,13 +2050,20 @@ export class YakmeshNode {
         this._fetchAcceptedPackage().catch(err =>
           log.error('UPDATE: package fetch failed', { error: err.message }));
         process.stdout.write('Update accepted — fetching package.\n');
+      } else if (answer[0] === 'a') {
+        this._abstainedUpgrade = { ...this._pendingUpgradeOffer, abstainedAt: Date.now() };
+        if (this._pendingACTProposal) {
+          this._consentACT(this._pendingACTProposal.targetEpoch, 'abstain');
+        }
+        process.stdout.write('Abstained — offer remains open.\n');
       } else {
         this._pendingUpgradeOffer = null;
         this._acceptedUpgrade = null;
+        this._abstainedUpgrade = null;
         if (this._pendingACTProposal) {
           this._consentACT(this._pendingACTProposal.targetEpoch, 'reject');
         }
-        process.stdout.write('Update declined.\n');
+        process.stdout.write('Update rejected.\n');
       }
     });
   }
@@ -2070,8 +2090,14 @@ export class YakmeshNode {
    * @param {'accept'|'abstain'|'reject'} vote - JHILKE ternary vote
    */
   _consentACT(targetEpoch, vote) {
+    // Abstain is the trit's epistemic middle — "still finding out", NOT a
+    // terminal decision. It must not consume the one-shot latch: the
+    // consent registry is keyed per-peer last-write-wins, so a later
+    // accept/reject legitimately supersedes it (late consent is still
+    // consent). Once a terminal vote lands, nothing further gossips.
     if (this._actConsented) return;
-    this._actConsented = true;
+    const terminal = vote === 'accept' || vote === 'reject';
+    if (terminal) this._actConsented = true;
 
     // Carry our verification verdict + the signer's commitments so the
     // coordinator sees whether voters could verify the proposal, and so
@@ -6150,16 +6176,52 @@ export class YakmeshNode {
       res.json({ accepted: true, fetching: !!this._acceptedUpgrade.packageSha256 });
     });
 
-    app.post('/api/update/decline', localAdmin, async (req, res) => {
+    // Ternary consent — the JHILKE grammar at the operator surface.
+    // abstain: the epistemic middle. The offer STAYS pending (the notes
+    // bay keeps working action buttons; consent given hours late is
+    // still consent), the abstain vote gossips as witness — "alive, saw
+    // it, undecided" is diagnostically distinct from a dead node — and
+    // the one-shot latch is NOT consumed. Re-offer pressure is the
+    // epoch countdown itself plus the persistent note.
+    app.post('/api/update/abstain', localAdmin, async (req, res) => {
+      if (!isLoopback(req)) return res.status(403).json({ error: 'loopback only' });
+      if (!this._pendingUpgradeOffer) {
+        return res.status(404).json({ error: 'no pending offer' });
+      }
+      this._abstainedUpgrade = { ...this._pendingUpgradeOffer, abstainedAt: Date.now() };
+      if (this._pendingACTProposal) {
+        this._consentACT(this._pendingACTProposal.targetEpoch, 'abstain');
+      }
+      log.info('UPDATE: operator abstained — offer remains open', {
+        announcer: peerTag(this._pendingUpgradeOffer.announcer),
+      });
+      res.json({ abstained: true, offerOpen: true });
+    });
+
+    // reject: terminal refusal — the window closes for this offer. The
+    // reject vote gossips (witness, not consensus); the rejection is
+    // remembered in-memory so a re-gossiped duplicate does not re-prompt
+    // within this process lifetime. /api/update/decline remains as the
+    // legacy alias — same terminal semantics it always had.
+    const rejectHandler = async (req, res) => {
       if (!isLoopback(req)) return res.status(403).json({ error: 'loopback only' });
       const had = !!this._pendingUpgradeOffer;
+      const key = this._pendingUpgradeOffer?.packageSha256
+        || this._pendingUpgradeOffer?.newCodeHash || null;
+      if (key) {
+        if (!this._rejectedOffers) this._rejectedOffers = new Set();
+        this._rejectedOffers.add(key);
+      }
       this._pendingUpgradeOffer = null;
       this._acceptedUpgrade = null;
+      this._abstainedUpgrade = null;
       if (this._pendingACTProposal) {
         this._consentACT(this._pendingACTProposal.targetEpoch, 'reject');
       }
-      res.json({ declined: had });
-    });
+      res.json({ rejected: had });
+    };
+    app.post('/api/update/reject', localAdmin, rejectHandler);
+    app.post('/api/update/decline', localAdmin, rejectHandler);
 
     // ── Manual upgrade — stage a downloaded package from the dashboard ──
     // Accepts raw bytes: .zip (ACT package) staged directly, or .tgz

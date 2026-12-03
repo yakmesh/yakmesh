@@ -178,12 +178,18 @@ export async function notifyUpgradeOffer(offer, { apiPort = 3080 } = {}) {
     `Announcer: ${clean(offer.announcer, 64)} [${trusted ? 'trusted' : 'untrusted'}]`,
     `Signature: ${sigState}`,
     offer.changelog ? `Changelog: ${clean(offer.changelog, 180)}` : null,
-    'Accept downloads the new code and joins the new network at the coordinated epoch. Decline keeps this network.',
+    'Accept downloads the new code and joins the new network at the coordinated epoch.',
+    'Abstain keeps this network for now — the offer stays open in the notes bay; late consent still counts.',
+    'Reject refuses the offer outright — the window closes for this upgrade.',
   ].filter(Boolean).join('\n');
 
   // The consent acts are fixed strings — only the port interpolates, and
   // the port is operator configuration, never wire data. Nothing the
   // announcer controls reaches a shell.
+  // TERNARY by design: the JHILKE vote is accept/abstain/reject and the
+  // operator surface must speak the same grammar — a two-button surface
+  // would force the epistemic middle ("still finding out") into a false
+  // binary choice.
   const port = Number.isInteger(apiPort) && apiPort > 0 && apiPort < 65536 ? apiPort : 3080;
   const ok = await postNote({
     app: 'yakmesh',
@@ -191,10 +197,11 @@ export async function notifyUpgradeOffer(offer, { apiPort = 3080 } = {}) {
     body,
     urgency: 2,
     expire_ms: OFFER_EXPIRE_MS,
-    actions: ['accept', 'Accept upgrade', 'decline', 'Decline'],
+    actions: ['accept', 'Accept upgrade', 'abstain', 'Abstain — decide later', 'reject', 'Reject'],
     exec: {
       accept: `curl -sS -X POST http://127.0.0.1:${port}/api/update/accept >/dev/null`,
-      decline: `curl -sS -X POST http://127.0.0.1:${port}/api/update/decline >/dev/null`,
+      abstain: `curl -sS -X POST http://127.0.0.1:${port}/api/update/abstain >/dev/null`,
+      reject: `curl -sS -X POST http://127.0.0.1:${port}/api/update/reject >/dev/null`,
     },
   });
   if (ok) _notifiedOffers.add(key);
