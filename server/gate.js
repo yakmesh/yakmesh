@@ -41,6 +41,10 @@ import { dirname } from 'node:path';
 import { portCandidates, rememberPort } from '../utils/ports.js';
 import { GateMitm } from './gate-mitm.js';
 
+import { createLogger } from '../utils/logger.js';
+
+const log = createLogger('server:gate');
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PQ_SIGN = 'http://127.0.0.1:9995/sign';
 const ALLOW_LAN = process.env.YAKGATE_LAN === '1'; // escape hatch, off by default
@@ -252,7 +256,7 @@ export class YakGate {
     });
     return tryPort(0).then(() => {
       if (!rememberPort('yakmesh-gate', this.port))
-        console.warn('[yakgate] could not record port in ~/.config/yakos/ports.json');
+        log.warn('could not record port in ~/.config/yakos/ports.json');
     });
   }
 

@@ -39,6 +39,10 @@ import { mlKem768Encapsulate, sha3_256 } from '../../utils/accel.js';
 import { aesGcm, aesGcmVerify } from '../../utils/mkc.js';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 
+import { createLogger } from '../../utils/logger.js';
+
+const log = createLogger('annex:server');
+
 // Configuration (must match client)
 const ANNEX_CONFIG = {
   nonceSize: 12,
@@ -134,7 +138,7 @@ export class ServerAnnexSession {
     this.createdAt = Date.now();
     this.lastActivity = Date.now();
     
-    console.log(`[ServerAnnex] Session ${this.sessionId} rekeyed successfully`);
+    log.info(`Session ${this.sessionId} rekeyed successfully`);
     
     return bytesToHex(cipherText);
   }
@@ -158,7 +162,7 @@ export class ServerAnnexSession {
     
     this.established = true;
     
-    console.log(`[ServerAnnex] Session ${this.sessionId} established with ${this.clientId}`);
+    log.info(`Session ${this.sessionId} established with ${this.clientId}`);
     
     return bytesToHex(cipherText);
   }
@@ -278,7 +282,7 @@ export class ServerAnnexSession {
       this.encryptionKey = null;
     }
     this.established = false;
-    console.log(`[ServerAnnex] Session ${this.sessionId} destroyed`);
+    log.info(`Session ${this.sessionId} destroyed`);
   }
 }
 

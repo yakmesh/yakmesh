@@ -40,6 +40,10 @@ import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { ml_kem768, ml_kem1024 } from '@noble/post-quantum/ml-kem.js';
 import { slh_dsa_sha2_192f, slh_dsa_sha2_256f } from '@noble/post-quantum/slh-dsa.js';
 
+import { createLogger } from '../utils/logger.js';
+
+const log = createLogger('security:crypto-config');
+
 /**
  * NIST Security Level configurations
  */
@@ -124,7 +128,7 @@ export function setSecurityLevel(level) {
     throw new Error(`Invalid security level: ${level}. Use SecurityLevel.LEVEL_3 or LEVEL_5`);
   }
   activeLevel = level;
-  console.log(`🔐 Security level set to ${CRYPTO_PROFILES[level].name}`);
+  log.info(`🔐 Security level set to ${CRYPTO_PROFILES[level].name}`);
 }
 
 /**

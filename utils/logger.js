@@ -153,14 +153,52 @@ function formatTimestamp() {
  * @param {any} data - Data to format
  * @returns {string} Formatted string
  */
+function safeReplacer() {
+  const seen = new WeakSet();
+  return (key, value) => {
+    if (typeof value === 'bigint') return value.toString();
+    if (value instanceof Error) {
+      return { name: value.name, error: value.message, stack: value.stack };
+    }
+    if (typeof value === 'object' && value !== null) {
+      if (seen.has(value)) return '[circular]';
+      seen.add(value);
+    }
+    return value;
+  };
+}
 function formatData(data) {
   if (data === undefined || data === null) return '';
   if (typeof data === 'string') return data;
-  try {
-    return JSON.stringify(data);
-  } catch {
-    return String(data);
+  if (data instanceof Error) {
+    return JSON.stringify({ name: data.name, error: data.message, stack: data.stack });
   }
+  try {
+    return JSON.stringify(data, safeReplacer());
+  } catch {
+    try { return String(data); } catch { return '[unserializable data]'; }
+  }
+}
+// Normalize call arguments against the contract (message, data).
+// Windows-era callers wrote pino-style (object, string) inversions into
+// this winston-style contract — the object stringifies to [object Object]
+// in the message slot and the payload dies. (object, string) has no valid
+// reading under the contract, so swapping is the author's only intent.
+// Object-only calls render the object as the payload. Errors become
+// first-class content instead of JSON's empty {}.
+function normalizeArgs(message, data) {
+  if (message instanceof Error) {
+    const msg = `${message.name}: ${message.message}`;
+    if (data === undefined) {
+      return { message: msg, data: { stack: message.stack } };
+    }
+    return { message: msg, data };
+  }
+  if (typeof message === 'object' && message !== null) {
+    if (typeof data === 'string') return { message: data, data: message };
+    if (data === undefined) return { message: '', data: message };
+  }
+  return { message, data };
 }
 
 /**
@@ -179,6 +217,8 @@ export function createLogger(namespace) {
     // Rate limit — count and drop flood lines before formatting them.
     if (!floodGate(level, namespace)) return;
     
+    ({ message, data } = normalizeArgs(message, data));
+    if (typeof message !== 'string') message = formatData(message);
     const timestamp = formatTimestamp();
     const formattedData = formatData(data);
     
@@ -208,27 +248,30 @@ export function createLogger(namespace) {
     }
   };
 
+  // Variadic: (message, data) is the contract, but 3+-arg calls used to
+  // drop every trailing payload silently. Extras are preserved as an array.
+  const collect = (message, rest) => {
+    if (rest.length === 0) return [message, undefined];
+    if (rest.length === 1) return [message, rest[0]];
+    return [message, rest];
+  };
   return {
     namespace,
     
-    error(message, data) {
-      log(LOG_LEVELS.ERROR, 'ERROR', colors.error, message, data);
+    error(message, ...rest) {
+      log(LOG_LEVELS.ERROR, 'ERROR', colors.error, ...collect(message, rest));
     },
-    
-    warn(message, data) {
-      log(LOG_LEVELS.WARN, 'WARN', colors.warn, message, data);
+    warn(message, ...rest) {
+      log(LOG_LEVELS.WARN, 'WARN', colors.warn, ...collect(message, rest));
     },
-    
-    info(message, data) {
-      log(LOG_LEVELS.INFO, 'INFO', colors.info, message, data);
+    info(message, ...rest) {
+      log(LOG_LEVELS.INFO, 'INFO', colors.info, ...collect(message, rest));
     },
-    
-    debug(message, data) {
-      log(LOG_LEVELS.DEBUG, 'DEBUG', colors.debug, message, data);
+    debug(message, ...rest) {
+      log(LOG_LEVELS.DEBUG, 'DEBUG', colors.debug, ...collect(message, rest));
     },
-    
-    trace(message, data) {
-      log(LOG_LEVELS.TRACE, 'TRACE', colors.trace, message, data);
+    trace(message, ...rest) {
+      log(LOG_LEVELS.TRACE, 'TRACE', colors.trace, ...collect(message, rest));
     },
     
     /**

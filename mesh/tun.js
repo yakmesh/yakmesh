@@ -14,6 +14,10 @@ import crypto from 'crypto';
 import os from 'os';
 import dgram from 'node:dgram';
 
+import { createLogger } from '../utils/logger.js';
+
+const log = createLogger('mesh:yaktun');
+
 const execAsync = promisify(exec);
 
 // Wire B datagram magic — YKT1
@@ -132,7 +136,7 @@ export class YakTun {
             this.udpSocket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
             this.udpSocket.on('message', (buf, rinfo) => this._onDatagram(buf, rinfo));
             this.udpSocket.on('error', (err) => {
-                console.warn(`[YAK-TUN] UDP underlay error: ${err.message}`);
+                log.warn(`UDP underlay error: ${err.message}`);
             });
             await new Promise((resolve, reject) => {
                 this.udpSocket.once('error', reject);
@@ -142,10 +146,10 @@ export class YakTun {
             this._underlayPingTimer = setInterval(() => this._pingEndpoints(), TUN_PING_MS);
             this._discoverTimer = setInterval(() => this._sendDiscover(), TUN_DISCOVER_MS);
             setTimeout(() => this._sendDiscover(), 1000);
-            console.log(`[YAK-TUN] 🟢 UDP underlay listening on :${this.udpPort} (wire B + LAN discovery)`);
+            log.info(`🟢 UDP underlay listening on :${this.udpPort} (wire B + LAN discovery)`);
             return true;
         } catch (err) {
-            console.warn(`[YAK-TUN] UDP underlay bind failed on :${port}: ${err.message}`);
+            log.warn(`UDP underlay bind failed on :${port}: ${err.message}`);
             try { this.udpSocket?.close(); } catch {}
             this.udpSocket = null;
             return false;
@@ -263,7 +267,7 @@ export class YakTun {
             // is invisible to us (the 2996-vs-1ad3 split cost a session).
             this.stats.udpDrops++;
             if (this.stats.udpDrops === 8 || this.stats.udpDrops % 64 === 0)
-                console.warn(`[YAK-TUN] ${this.stats.udpDrops} undecryptable beacons dropped — if a peer should be here, check codebase drift (dialect mismatch splits the mesh silently)`);
+                log.warn(`${this.stats.udpDrops} undecryptable beacons dropped — if a peer should be here, check codebase drift (dialect mismatch splits the mesh silently)`);
             return;
         }
         if (d?.op !== 'discover' || !d.nodeId) return;
@@ -273,7 +277,7 @@ export class YakTun {
         const firstSeen = this._discoverFirstSeen.get(d.nodeId) ?? Date.now();
         this._discoverFirstSeen.set(d.nodeId, firstSeen);
         if (isNew) {
-            console.log(`[YAK-TUN] LAN peer discovered: ${String(d.nodeId).slice(0, 20)} (${rinfo.address}:${d.tunPort || rinfo.port})`);
+            log.info(`LAN peer discovered: ${String(d.nodeId).slice(0, 20)} (${rinfo.address}:${d.tunPort || rinfo.port})`);
         }
         // Learn the wire-B endpoint — source addr:port IS their underlay.
         this.learnEndpoint(d.nodeId, rinfo.address, rinfo.port, d.wsPort || 0);
@@ -404,7 +408,7 @@ export class YakTun {
             const next = alive ? 'up' : 'down';
             if (next !== ep.state) {
                 ep.state = next;
-                console.log(`[YAK-TUN] wire B ${next} for ${nodeId.slice(0, 20)} (${ep.host}:${ep.port})`);
+                log.info(`wire B ${next} for ${nodeId.slice(0, 20)} (${ep.host}:${ep.port})`);
                 if (next === 'up') { try { this.onWireBUp?.(nodeId); } catch { } }
                 else { try { this.onWireBDown?.(nodeId); } catch { } }
             }
@@ -469,7 +473,7 @@ export class YakTun {
                 session = this._tunSession(fromNodeId);
                 try {
                     plain = JSON.parse(session.decrypt(env.d, env.d.sequence));
-                    console.log(`[YAK-TUN] wire-B session reset for ${fromNodeId.slice(0, 20)} (peer restart)`);
+                    log.info(`wire-B session reset for ${fromNodeId.slice(0, 20)} (peer restart)`);
                 } catch { this.stats.udpDrops++; return; }
             } else {
                 this.stats.udpDrops++;
@@ -487,7 +491,7 @@ export class YakTun {
         ep.lastRx = Date.now();
         if (ep.state !== 'up') {
             ep.state = 'up';
-            console.log(`[YAK-TUN] wire B up for ${fromNodeId.slice(0, 20)} (${ep.host}:${ep.port})`);
+            log.info(`wire B up for ${fromNodeId.slice(0, 20)} (${ep.host}:${ep.port})`);
             try { this.onWireBUp?.(fromNodeId); } catch { }
         }
         this.endpoints.set(fromNodeId, ep);
@@ -550,11 +554,11 @@ export class YakTun {
         // never claims a VIP. Honest state, not a failure.
         if (/^(0|off|false|no)$/i.test(process.env.YAKTUN || '')) {
             this.disabledReason = 'disabled via YAKTUN=off';
-            console.log('[YAK-TUN] disabled via YAKTUN=off — running LAN/underlay transports only');
+            log.info('disabled via YAKTUN=off — running LAN/underlay transports only');
             this.active = false;
             return false;
         }
-        console.log(`[YAK-TUN] Initializing virtual interface: ${this.iface}`);
+        log.info(`Initializing virtual interface: ${this.iface}`);
         try {
             const isWin = os.platform() === 'win32';
             const isLinux = os.platform() === 'linux';
@@ -585,7 +589,7 @@ export class YakTun {
 
             // Allow adapter to spin up in OS before binding IP
             await new Promise(r => setTimeout(r, 1500));
-            console.log(`[YAK-TUN] Binding IP ${this.virtualIp} (v4) and ${this.virtualIpv6} (v6) to ${this.iface}...`);
+            log.info(`Binding IP ${this.virtualIp} (v4) and ${this.virtualIpv6} (v6) to ${this.iface}...`);
             try {
                 await execAsync(`netsh interface ipv4 set address name="${this.iface}" static ${this.virtualIp} 255.255.0.0`);
             } catch (err) {
@@ -596,16 +600,16 @@ export class YakTun {
             try {
                 await execAsync(`netsh interface ipv6 add address name="${this.iface}" ${this.virtualIpv6}/64`);
             } catch (err) {
-                console.warn(`[YAK-TUN WARN] IPv6 binding failed: ${(err.stderr || err.message).trim()}`);
+                log.warn(`IPv6 binding failed: ${(err.stderr || err.message).trim()}`);
             }
 
             this.active = true;
-            console.log(`[YAK-TUN] 🟢 Online. OS networking bridge established.`);
+            log.info(`🟢 Online. OS networking bridge established.`);
 
             this._startReadLoop();
             return true;
         } catch (err) {
-            console.warn(`[YAK-TUN ERROR] Interface initialization skipped: ${err.message}`);
+            log.error(`Interface initialization skipped: ${err.message}`);
             this.disabledReason = err.message;
             this.active = false;
             return false;
@@ -678,7 +682,7 @@ export class YakTun {
                     `(deploy/yakmesh-tun.service makes it reboot-persistent).`);
             }
         } else if (ownerUid !== null && ownerUid !== euid && euid !== 0) {
-            console.warn(`[YAK-TUN] ${this.iface} is owned by uid ${ownerUid}; we run as ${euid} — attach will likely fail`);
+            log.warn(`${this.iface} is owned by uid ${ownerUid}; we run as ${euid} — attach will likely fail`);
         }
 
         const TUNSETIFF = 0x400454ca;
@@ -718,7 +722,7 @@ export class YakTun {
             const bind = async (cmd) => {
                 const r = await execAsync(cmd).then(() => null).catch(e => e);
                 if (!r) return true;
-                console.warn(`[YAK-TUN] \`${cmd}\` → ${(r.stderr || r.message || '').trim()}`);
+                log.warn(`\`${cmd}\` → ${(r.stderr || r.message || '').trim()}`);
                 return false;
             };
             // Flush first so stale addresses from prior nodeIds don't
@@ -746,7 +750,7 @@ export class YakTun {
         }
 
         this.active = true;
-        console.log(`[YAK-TUN] 🟢 Online (linux). ${this.virtualIp} / ${this.virtualIpv6} on ${this.iface}`);
+        log.info(`🟢 Online (linux). ${this.virtualIp} / ${this.virtualIpv6} on ${this.iface}`);
         this._startReadLoop();
         return true;
     }
@@ -789,7 +793,7 @@ export class YakTun {
                             this.stats.rx += len;
                             this._routeOutbound(packetBuffer);
                         } catch (e) {
-                            console.error("[YAK-TUN] Packet read fault:", e);
+                            log.error("Packet read fault:", e);
                         }
                     }
                     // Free the packet in the WinTun ring buffer so driver can write more
@@ -816,7 +820,7 @@ export class YakTun {
             try { n = this.fs.readSync(this.tunFd, buf, 0, buf.length, null); }
             catch (e) {
                 if (e.code === 'EAGAIN' || e.code === 'EWOULDBLOCK') break;
-                console.error('[YAK-TUN] read fault:', e.message); break;
+                log.error('read fault:', e.message); break;
             }
             if (n <= 0) break;
             const packet = Buffer.from(buf.subarray(0, n));

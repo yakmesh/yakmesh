@@ -39,6 +39,10 @@ import http2 from 'node:http2';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 
+import { createLogger } from '../utils/logger.js';
+
+const log = createLogger('server:gate-mitm');
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = join(ROOT, 'data/gate-mitm');
 
@@ -324,7 +328,7 @@ export class GateMitm {
     const fail = (why) => {
       if (fell) return; fell = true;
       // a silent fallback hides real breakage — degrade, but say why
-      console.warn('[gate-mitm] ' + host + ' → raw tunnel: ' + (why || '?'));
+      log.warn('' + host + ' → raw tunnel: ' + (why || '?'));
       try { clientSock.removeAllListeners('error'); } catch {}
       fallback();
     };
@@ -432,7 +436,7 @@ export class GateMitm {
       const sock = (this._utls && this._utlsActive &&
           [...this._utlsHosts].some(h => host === h || host.endsWith('.' + h)))
         ? await this._upSock(addrs, port, host).catch(e => {
-            console.warn('[gate-mitm] ' + e.message + ' — legacy TLS for ' + host);
+            log.warn('' + e.message + ' — legacy TLS for ' + host);
             return null;
           })
         : null;

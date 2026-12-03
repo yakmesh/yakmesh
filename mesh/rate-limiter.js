@@ -160,7 +160,7 @@ export class ConnectionRateLimiter {
     if (!ip || ip === 'unknown' || !nodeId) return;
     this.authenticatedIps.set(ip, { nodeId, lastAuth: Date.now() });
     if (this.banned.delete(ip)) {
-      console.log(`✅ Rate-limit ban lifted for ${ip} — authenticated as ${nodeId.slice(-8)}`);
+      log.info(`✅ Rate-limit ban lifted for ${ip} — authenticated as ${nodeId.slice(-8)}`);
     }
     this.violations.delete(ip);
     this._graceWindow.delete(ip);
@@ -205,11 +205,11 @@ export class ConnectionRateLimiter {
       this.banned.set(ip, Date.now() + effectiveBanDuration);
       
       const trustLevel = nodeId ? this.getTrustLevel(nodeId) : TRUST_LEVEL.UNKNOWN;
-      console.warn(`🚫 Banned IP ${ip} for ${effectiveBanDuration/1000}s (trust: ${trustLevel}, penalty: ${penaltyMultiplier}x). Reasons: ${record.reasons.slice(-3).join(', ')}`);
+      log.warn(`🚫 Banned IP ${ip} for ${effectiveBanDuration/1000}s (trust: ${trustLevel}, penalty: ${penaltyMultiplier}x). Reasons: ${record.reasons.slice(-3).join(', ')}`);
       return true;
     }
     
-    console.warn(`⚠️ Rate limit violation from ${ip}: ${reason} (${record.count.toFixed(1)}/${effectiveThreshold} with ${penaltyMultiplier}x penalty)`);
+    log.warn(`⚠️ Rate limit violation from ${ip}: ${reason} (${record.count.toFixed(1)}/${effectiveThreshold} with ${penaltyMultiplier}x penalty)`);
     return false;
   }
   

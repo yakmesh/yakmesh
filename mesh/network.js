@@ -273,6 +273,15 @@ export class MandalaNetwork {
           if (!payload || typeof payload !== 'object') return;
 
           const msgType = payload.type || 'gossip';
+          // Type-aware size governance lives HERE for encrypted traffic —
+          // the type is only knowable post-decryption. (The type-blind raw
+          // stage applies the global cap; per-type limits can only exist
+          // in this layer.)
+          const sizeCheck = this.messageValidator.validatePayloadSize(payload, msgType);
+          if (!sizeCheck.valid) {
+            log.warn('Rejected oversized ANNEX payload', { reason: sizeCheck.reason, type: msgType, from: msg.from?.slice(-8) });
+            return;
+          }
           // Handshake types never legitimately arrive via ANNEX — _send
           // keeps them plaintext. Dropping here prevents a decrypted HELLO
           // from re-running registration against the primary socket.
@@ -356,7 +365,7 @@ export class MandalaNetwork {
         });
 
         server.on('error', (err) => {
-          console.error('Mesh server error:', err);
+          log.error('Mesh server error', err);
         });
 
         resolve();
@@ -1001,9 +1010,9 @@ export class MandalaNetwork {
       // Nodes with different codebases will have different fingerprints
       if (this.networkFingerprint && msg.identity.networkFingerprint) {
         if (msg.identity.networkFingerprint !== this.networkFingerprint) {
-          console.warn(`✗ Rejected peer ${peerTag(nodeId)} - incompatible codebase`);
-          console.warn(`  Their network: ${msg.identity.networkId || 'unknown'}`);
-          console.warn(`  Our network:   ${this.networkId || 'unknown'}`);
+          log.warn(`✗ Rejected peer ${peerTag(nodeId)} - incompatible codebase`);
+          log.warn(`  Their network: ${msg.identity.networkId || 'unknown'}`);
+          log.warn(`  Our network:   ${this.networkId || 'unknown'}`);
 
           // Send rejection and close connection
           this._send(ws, {
@@ -1427,9 +1436,9 @@ export class MandalaNetwork {
       // This protects the INITIATOR - even if remote accepts us, we reject them if mismatched
       if (this.networkFingerprint && msg.identity.networkFingerprint) {
         if (msg.identity.networkFingerprint !== this.networkFingerprint) {
-          console.warn(`✗ Rejecting peer ${peerTag(nodeId)} - incompatible codebase (on WELCOME)`);
-          console.warn(`  Their network: ${msg.identity.networkId || 'unknown'}`);
-          console.warn(`  Our network:   ${this.networkId || 'unknown'}`);
+          log.warn(`✗ Rejecting peer ${peerTag(nodeId)} - incompatible codebase (on WELCOME)`);
+          log.warn(`  Their network: ${msg.identity.networkId || 'unknown'}`);
+          log.warn(`  Our network:   ${this.networkId || 'unknown'}`);
           ws.close(1008, 'Incompatible codebase');
 
           // Signal rejection to pending promise
@@ -1441,7 +1450,7 @@ export class MandalaNetwork {
         }
       } else if (this.networkFingerprint && !msg.identity.networkFingerprint) {
         // Remote node didn't send fingerprint - they're running old code
-        console.warn(`✗ Rejecting peer ${peerTag(nodeId)} - no fingerprint (old codebase)`);
+        log.warn(`✗ Rejecting peer ${peerTag(nodeId)} - no fingerprint (old codebase)`);
         ws.close(1008, 'Missing network fingerprint');
 
         if (ws._pendingWelcome) {
@@ -1747,7 +1756,7 @@ export class MandalaNetwork {
     // SECURITY: Rate limit check for connection flood protection (per-IP)
     const connectionCheck = this.rateLimiter.checkConnection(clientIp);
     if (!connectionCheck.allowed) {
-      console.warn(`⚠️ Connection rejected (rate limit): ${clientIp} - ${connectionCheck.reason}`);
+      log.warn(`⚠️ Connection rejected (rate limit): ${clientIp} - ${connectionCheck.reason}`);
       ws.close(1008, connectionCheck.reason);
       return;
     }
@@ -1788,7 +1797,7 @@ export class MandalaNetwork {
     });
 
     ws.on('error', (err) => {
-      console.error('Peer error:', err.message);
+      log.error('Peer error', err);
     });
   }
 
@@ -2020,7 +2029,7 @@ export class MandalaNetwork {
         });
       }
     } catch (e) {
-      console.error('Failed to parse message:', e.message);
+      log.error('Failed to parse message', e);
     }
   }
 
@@ -2430,7 +2439,7 @@ export class MandalaNetwork {
       this._burstStats.lastBurstAt = new Date().toISOString();
       this._burstStats.lastBurstRate = rate;
 
-      console.warn(`🛰️ BURST DETECTED: ${rate} connections/min (threshold: ${this._burstThreshold}) from ${uniqueIps} unique IPs`);
+      log.warn(`🛰️ BURST DETECTED: ${rate} connections/min (threshold: ${this._burstThreshold}) from ${uniqueIps} unique IPs`);
       log.warn('Connection burst detected — possible Sybil flood', {
         connectionsPerMinute: rate,
         threshold: this._burstThreshold,
