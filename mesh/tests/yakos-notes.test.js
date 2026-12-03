@@ -20,7 +20,7 @@ const xdg = mkdtempSync(join(tmpdir(), 'yaknotes-test-'));
 process.env.XDG_RUNTIME_DIR = xdg;
 process.env.WAYLAND_DISPLAY = 'wayland-test';
 
-const { notifyUpgradeOffer } = await import('../yakos-notes.js');
+const { notifyUpgradeOffer, resolveUpgradeOfferNote } = await import('../yakos-notes.js');
 
 describe('yakos-notes upgrade consent surface', () => {
   let server;
@@ -29,6 +29,7 @@ describe('yakos-notes upgrade consent surface', () => {
 
   beforeEach(async () => {
     captured = [];
+    let nextId = 1;
     server = net.createServer((conn) => {
       let buf = '';
       conn.on('data', (d) => {
@@ -38,9 +39,12 @@ describe('yakos-notes upgrade consent surface', () => {
           const line = buf.slice(0, idx).trim();
           buf = buf.slice(idx + 1);
           if (line) {
-            try { captured.push(JSON.parse(line)); } catch { /* ignore */ }
-            // the real daemon acks each note — postNote awaits it
-            conn.write(JSON.stringify({ ok: true }) + '\n');
+            let msg = null;
+            try { msg = JSON.parse(line); captured.push(msg); } catch { /* ignore */ }
+            // the real daemon's contract: say-acks carry the note id,
+            // other acts answer plain status
+            if (msg?.act === 'say') conn.write(JSON.stringify({ status: 'ok', id: nextId++ }) + '\n');
+            else if (msg) conn.write(JSON.stringify({ status: 'ok' }) + '\n');
           }
         }
       });
@@ -96,5 +100,36 @@ describe('yakos-notes upgrade consent surface', () => {
     expect(note.body).toMatch(/abstain/i);
     expect(note.body).toMatch(/reject/i);
     expect(note.body).toMatch(/stays open|late consent/i);
+  });
+
+  test('recorded consent resolves the toast — dismiss rides the daemon-issued id', async () => {
+    const offer = {
+      newCodeHash: 'aaaa1111bbbb2222',
+      changelog: 'resolution check',
+      announcer: 'peer-ghi',
+      announcerPinned: true,
+    };
+    await notifyUpgradeOffer(offer, { apiPort: 3080 });
+    await new Promise((r) => setTimeout(r, 100));
+    const say = captured.filter((m) => m.act === 'say').pop();
+    expect(say).toBeTruthy();
+
+    const resolved = await resolveUpgradeOfferNote(offer);
+    expect(resolved).toBe(true);
+    await new Promise((r) => setTimeout(r, 100));
+    const dismiss = captured.filter((m) => m.act === 'dismiss').pop();
+    expect(dismiss).toBeTruthy();
+    // the mock issues ids in order; the first note in this test is id 1
+    // — what matters is the bridge returns the daemon's own handle, not
+    // a self-invented one
+    expect(typeof dismiss.id).toBe('number');
+    expect(dismiss.id).toBeGreaterThan(0);
+  });
+
+  test('resolution is a no-op for offers never toasted', async () => {
+    const resolved = await resolveUpgradeOfferNote({
+      newCodeHash: 'never-notified-hash-0000',
+    });
+    expect(resolved).toBe(false);
   });
 });

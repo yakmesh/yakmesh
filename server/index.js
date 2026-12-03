@@ -6165,6 +6165,10 @@ export class YakmeshNode {
       log.warn('UPDATE: operator accepted offer', {
         announcer: peerTag(this._acceptedUpgrade.announcer),
       });
+      // The consent state is resolved — the toast leaves the screen. The
+      // note persists in the bay's history; without this signal the
+      // surface looked dead even though every click was firing.
+      yakosNotes.resolveUpgradeOfferNote(this._pendingUpgradeOffer).catch(() => { });
       // If an ACT proposal is already pending, consent now.
       if (this._pendingACTProposal) {
         this._consentACT(this._pendingACTProposal.targetEpoch, 'accept');
@@ -6192,6 +6196,10 @@ export class YakmeshNode {
       if (this._pendingACTProposal) {
         this._consentACT(this._pendingACTProposal.targetEpoch, 'abstain');
       }
+      // Abstain answers the knock — the toast resolves even though the
+      // offer itself stays open. The bay's buttons remain the late-
+      // consent path; the screen does not hold an answered question.
+      yakosNotes.resolveUpgradeOfferNote(this._pendingUpgradeOffer).catch(() => { });
       log.info('UPDATE: operator abstained — offer remains open', {
         announcer: peerTag(this._pendingUpgradeOffer.announcer),
       });
@@ -6212,6 +6220,8 @@ export class YakmeshNode {
         if (!this._rejectedOffers) this._rejectedOffers = new Set();
         this._rejectedOffers.add(key);
       }
+      // Terminal refusal resolves the surface state along with the offer.
+      yakosNotes.resolveUpgradeOfferNote(this._pendingUpgradeOffer).catch(() => { });
       this._pendingUpgradeOffer = null;
       this._acceptedUpgrade = null;
       this._abstainedUpgrade = null;

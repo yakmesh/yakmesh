@@ -111,29 +111,53 @@ export function isIntegrated() {
  * timeout, refusal are all the same silence to the caller.
  */
 export function postNote(fields) {
+  return postNoteRaw({ act: 'say', ...fields }).then((r) => _ackOk(r));
+}
+
+// The daemon's success shapes: say-acks carry {"status":"ok",id:N},
+// simpler acts answer {"ok":true} — an err object parses fine and must
+// never read as success.
+function _ackOk(r) {
+  return !!(r && (r.status === 'ok' || r.ok === true));
+}
+
+/**
+ * Fire one raw act at the daemon and resolve the parsed response object,
+ * or null in every failure case. The say-ack carries the note id —
+ * `{status:"ok",id:N}` — and the id is the resolution handle: the
+ * daemon's own doctrine is that a note leaves when the operator dismisses
+ * it OR WHEN THE SYSTEM STATE IT REPRESENTS IS RESOLVED. A consent note
+ * whose consent was recorded is resolved state — the mesh knows, the
+ * daemon cannot, so the mesh must say so. Without this half of the loop
+ * the toast is a dead surface: buttons fire their acts (the curl reaches
+ * the API, consent happens) yet nothing visible changes, and the operator
+ * reasonably concludes the surface is broken.
+ */
+export function postNoteRaw(msg) {
   return new Promise((resolve) => {
     const sock = notesSocketPath();
-    if (!sock) return resolve(false);
+    if (!sock) return resolve(null);
     let done = false;
-    const finish = (ok) => { if (!done) { done = true; try { conn.destroy(); } catch { } resolve(ok); } };
+    const finish = (val) => { if (!done) { done = true; try { conn.destroy(); } catch { } resolve(val); } };
     let conn;
     try {
       conn = net.createConnection(sock);
-    } catch { return resolve(false); }
+    } catch { return resolve(null); }
     conn.setTimeout(NOTE_TIMEOUT_MS);
     let buf = '';
     conn.on('connect', () => {
       try {
-        conn.write(JSON.stringify({ act: 'say', ...fields }) + '\n');
-      } catch { finish(false); }
+        conn.write(JSON.stringify(msg) + '\n');
+      } catch { finish(null); }
     });
     conn.on('data', (d) => {
       buf += d.toString('utf8');
-      if (buf.includes('\n')) finish(buf.includes('"ok"'));
+      if (!buf.includes('\n')) return;
+      try { finish(JSON.parse(buf.split('\n', 1)[0])); } catch { finish(null); }
     });
-    conn.on('timeout', () => finish(false));
-    conn.on('error', () => finish(false));
-    conn.on('close', () => finish(false));
+    conn.on('timeout', () => finish(null));
+    conn.on('error', () => finish(null));
+    conn.on('close', () => finish(null));
   });
 }
 
@@ -152,6 +176,37 @@ function clean(text, max = 240) {
 // which is correct: consent outstanding across a restart deserves another
 // knock.
 const _notifiedOffers = new Set();
+
+// offer-key → daemon note id: the resolution handle. When consent is
+// recorded through any surface (toast button, bay button, API call), the
+// offer's system state is resolved and the toast must leave the screen —
+// the note persists in notes.jsonl for the bay, where its buttons stay
+// live for as long as the offer itself stays open.
+const _offerNoteIds = new Map();
+
+function _offerKey(offer) {
+  return offer?.packageSha256 || offer?.newCodeHash || offer?.changelog || null;
+}
+
+/**
+ * Resolve the upgrade-offer toast — consent was recorded, the state the
+ * note represents is consumed, the knock has been answered. Fires the
+ * daemon's dismiss act for the tracked note id; no-op when the host has
+ * no daemon, the offer was never toasted, or the toast already left.
+ * The operator's late-consent path is untouched: the bay renders from
+ * notes.jsonl history, not from the live toast.
+ *
+ * @param {object} offer — the pending-offer record (same key formula as
+ *   notifyUpgradeOffer)
+ */
+export async function resolveUpgradeOfferNote(offer) {
+  const key = _offerKey(offer);
+  const id = key ? _offerNoteIds.get(key) : null;
+  if (!id) return false;
+  _offerNoteIds.delete(key);
+  const r = await postNoteRaw({ act: 'dismiss', id });
+  return _ackOk(r);
+}
 
 /**
  * Surface a pending upgrade offer to the operator through yaknotes, with
@@ -191,7 +246,8 @@ export async function notifyUpgradeOffer(offer, { apiPort = 3080 } = {}) {
   // would force the epistemic middle ("still finding out") into a false
   // binary choice.
   const port = Number.isInteger(apiPort) && apiPort > 0 && apiPort < 65536 ? apiPort : 3080;
-  const ok = await postNote({
+  const ack = await postNoteRaw({
+    act: 'say',
     app: 'yakmesh',
     summary,
     body,
@@ -204,7 +260,11 @@ export async function notifyUpgradeOffer(offer, { apiPort = 3080 } = {}) {
       reject: `curl -sS -X POST http://127.0.0.1:${port}/api/update/reject >/dev/null`,
     },
   });
-  if (ok) _notifiedOffers.add(key);
+  const ok = _ackOk(ack);
+  if (ok) {
+    _notifiedOffers.add(key);
+    if (ack.id) _offerNoteIds.set(key, ack.id);
+  }
   return ok;
 }
 
