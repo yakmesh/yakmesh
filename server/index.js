@@ -2285,6 +2285,10 @@ export class YakmeshNode {
             } else {
               log.warn('📋 manifest/oracle mismatch WITHOUT deployment evidence — drift or tamper, not an upgrade. No ACT proposal will fire; investigate the tree.');
               this._actDriftDetected = true;
+              // Surface the alarm where an operator can actually see it —
+              // the flag alone was a dead-end nobody reads. Fire-and-forget:
+              // foreign hosts no-op inside the module.
+              yakosNotes.notifyIntegrityDrift().catch(() => { });
             }
           }
         }
@@ -5961,6 +5965,7 @@ export class YakmeshNode {
         version = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')).version;
       } catch { }
       res.json({
+        driftDetected: !!this._actDriftDetected,
         version,
         pendingOffer: this._pendingUpgradeOffer || null,
         accepted: !!this._acceptedUpgrade,

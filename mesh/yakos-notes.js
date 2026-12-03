@@ -247,6 +247,24 @@ export async function notifyUpgradeRollback({ reason } = {}) {
  *
  * @param {object} info — { units: string[], direction: 'upgrade'|'rollback' }
  */
+/**
+ * Notify that the running tree diverges from its deployment manifest with
+ * NO legitimate-deployment evidence — the phantom-guard's other half.
+ * Either residue accumulated outside the contract or something tampered;
+ * either way the operator must investigate rather than the node silently
+ * carrying drift. No actions — this is an alarm surface, not a decision.
+ */
+export async function notifyIntegrityDrift() {
+  return postNote({
+    app: 'yakmesh',
+    summary: 'mesh tree drift detected — investigate',
+    body: 'The running tree diverges from its deployment manifest and no deployment evidence explains it. ' +
+      'This is NOT an upgrade — no ACT coordination will fire. Inspect the tree for residue or tampering.',
+    urgency: 2,
+    expire_ms: 60 * 60 * 1000,
+  });
+}
+
 export async function notifyDependentRestart({ units = [], direction = 'upgrade' } = {}) {
   if (!units.length) return false;
   const list = units.map((u) => clean(u, 48)).join(', ');

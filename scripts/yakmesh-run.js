@@ -487,12 +487,16 @@ for (;;) {
   // depend on them).
   if (lastRollback && Date.now() - swapAt < BOOT_GRACE_MS) {
     console.error('[yakmesh-run] child died within grace of swap — restoring rollback');
-    notifyUpgradeRollback({ reason: 'child died within boot-grace window' }).catch(() => { });
     writeGenerationMarker('rollback');
     restoreRollback(lastRollback, ROOT);
     restartDependents('rollback');
     rmSync(MARKER, { force: true });
     rmSync(STAGING, { recursive: true, force: true });
+    // AWAIT the rollback note before exit — fire-and-forget plus
+    // process.exit in the same tick never flushes the socket write,
+    // making the most important notification in the lifecycle
+    // structurally undeliverable. Bounded by module-internal timeouts.
+    await notifyUpgradeRollback({ reason: 'child died within boot-grace window' }).catch(() => { });
     process.exit(1);
   }
 
@@ -505,16 +509,6 @@ for (;;) {
 
   if (existsSync(PKG)) {
     try {
-      // A swap whose child died inside the grace window → restore + bail.
-      if (lastRollback && Date.now() - swapAt < BOOT_GRACE_MS) {
-        notifyUpgradeRollback({ reason: 'child died within boot-grace window' }).catch(() => { });
-        writeGenerationMarker('rollback');
-        restoreRollback(lastRollback, ROOT);
-        restartDependents('rollback');
-        rmSync(MARKER, { force: true });
-        rmSync(STAGING, { recursive: true, force: true });
-        process.exit(1);
-      }
       lastRollback = applyPendingUpdate().rollbackDir;
       swapAt = Date.now();
       rmSync(STAGING, { recursive: true, force: true });
