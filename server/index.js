@@ -531,6 +531,11 @@ export class YakmeshNode {
           path: event.path,
           time: event.isoTime,
         });
+        yakosNotes.notifySecurityAlert({
+          kind: 'tamper',
+          summary: `Codebase tampering detected: ${event.type || 'unknown event'}`,
+          detail: event.path,
+        }).catch(() => {});
         // Could broadcast to mesh here for visibility
       });
 
@@ -1242,6 +1247,11 @@ export class YakmeshNode {
       log.error('ECHO challenge forgery-grade failure', {
         peer: ev.peerId?.slice(0, 16), reason: ev.reason,
       });
+      yakosNotes.notifySecurityAlert({
+        kind: 'forgery',
+        summary: 'A peer failed an ECHO challenge at forgery grade',
+        detail: `peer ${ev.peerId?.slice(0, 16) || '?'}: ${ev.reason || 'unknown'}`,
+      }).catch(() => {});
       if (ev.peerId && ev.peerId !== this.identity.identity.nodeId) {
         this.karmaModel?.recordDokoVerification(ev.peerId, {
           passed: false, reason: `echo-challenge ${ev.reason}`,
@@ -2651,6 +2661,11 @@ export class YakmeshNode {
       }
       if (verified === 'forged') {
         log.error('PULSE forged heartbeat signature', { node: data.nodeId?.slice(0, 16), seq: data.sequence });
+        yakosNotes.notifySecurityAlert({
+          kind: 'forgery',
+          summary: 'A PULSE heartbeat arrived with a forged signature',
+          detail: `node ${data.nodeId?.slice(0, 16) || '?'}`,
+        }).catch(() => {});
       }
     }
     this.claimLedger?.observe(data, { verified });
@@ -3706,6 +3721,11 @@ export class YakmeshNode {
             rollback: v?.rollbackPaths || [],
             note: 'this node is reporting its own compromise in signed echo responses — peers can weigh it',
           });
+          yakosNotes.notifySecurityAlert({
+            kind: 'integrity',
+            summary: 'Host integrity compromised — seal verdict active',
+            detail: `${(v?.tamperedPaths || []).length} tampered paths; signed echo responses already report it`,
+          }).catch(() => {});
         } else if (!compromised && this._integrityWasCompromised) {
           log.info('host integrity restored — verdict back to non-compromised state');
         }
@@ -4344,6 +4364,11 @@ export class YakmeshNode {
     // Forward tamper events to SANGHA
     fsHardening.on('tamper', (event) => {
       log.error('[!] FS TAMPER DETECTED - alerting SANGHA', event);
+      yakosNotes.notifySecurityAlert({
+        kind: 'tamper',
+        summary: 'Filesystem tampering detected — SANGHA alerted',
+        detail: event?.path || event?.type,
+      }).catch(() => {});
       // The collective will respond via anomalyDetected event
     });
 

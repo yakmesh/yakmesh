@@ -267,6 +267,36 @@ export async function notifyUpgradeRollback({ reason } = {}) {
  *
  * @param {object} info — { state, targetEpoch, reason, readyPeers, requiredPeers }
  */
+// Security-alert dedup — a tamper storm must not become a notification
+// storm. One note per kind per window; the operator needs to know the
+// class is firing, not every event. Module-scoped: resets with the process.
+const _secAlertLast = new Map();
+const SEC_ALERT_WINDOW_MS = 15 * 60 * 1000;
+/**
+ * Surface a security-critical event where the operator lives. The mesh has
+ * always known about these (SANGHA/KARMA weigh them) — the human never did:
+ * every alert site predates this bridge and assumed a developer watching a
+ * console. Windows-era audit 2026-12-03, finding F1.
+ *
+ * @param {object} info — { kind: 'tamper'|'forgery'|'integrity', summary, detail }
+ */
+export async function notifySecurityAlert({ kind = 'tamper', summary, detail } = {}) {
+  const now = Date.now();
+  if (now - (_secAlertLast.get(kind) || 0) < SEC_ALERT_WINDOW_MS) return false;
+  _secAlertLast.set(kind, now);
+  const titles = {
+    tamper: 'SECURITY: file tampering detected',
+    forgery: 'SECURITY: forged cryptographic evidence',
+    integrity: 'SECURITY: host integrity compromised',
+  };
+  return postNote({
+    app: 'yakmesh',
+    summary: titles[kind] || 'SECURITY ALERT',
+    body: `${clean(summary, 180) || 'A security-critical event fired on this node.'}${detail ? ` — ${clean(detail, 120)}` : ''} Repeats of this class are suppressed for 15 minutes; the journal carries every event.`,
+    urgency: 2,
+    expire_ms: 60 * 60 * 1000,
+  });
+}
 export async function notifyACTState({ state, targetEpoch, reason, readyPeers, requiredPeers } = {}) {
   const epochText = Number.isFinite(targetEpoch) ? `epoch ${targetEpoch}` : 'the target epoch';
   if (state === 'ready') {
