@@ -294,6 +294,7 @@ export async function notifySecurityAlert({ kind = 'tamper', summary, detail } =
     summary: titles[kind] || 'SECURITY ALERT',
     body: `${clean(summary, 180) || 'A security-critical event fired on this node.'}${detail ? ` — ${clean(detail, 120)}` : ''} Repeats of this class are suppressed for 15 minutes; the journal carries every event.`,
     urgency: 2,
+    sound: 'yakmesh-security',
     expire_ms: 60 * 60 * 1000,
   });
 }
