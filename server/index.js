@@ -818,6 +818,28 @@ export class YakmeshNode {
       });
     }
 
+    // 3a†. STUPA broadcast visibility — inbound signals and delivery receipts
+    // surface in the journal. The beacon is mesh infrastructure: silent
+    // operation would make its first real failure undebuggable.
+    if (this.mesh.stupa) {
+      this.mesh.on('stupa-message', (message) => {
+        log.info('STUPA signal received', {
+          id: message.id?.slice(0, 12),
+          from: message.originNodeId?.slice(-8),
+          priority: message.priority,
+          hops: message.hopPath?.length || 0,
+          payloadKeys: message.payload ? Object.keys(message.payload).slice(0, 6) : [],
+        });
+      });
+      this.mesh.on('stupa-receipt', (receipt) => {
+        log.info('STUPA delivery receipt', {
+          id: receipt.messageId?.slice(0, 12),
+          from: receipt.receiverNodeId?.slice(-8),
+          hops: receipt.hopCount,
+        });
+      });
+    }
+
     // 3a. Register mesh arrival entropy source with PRAHARI (lazy — needs mesh)
     registerMeshEntropyWithPrahari(prahari, this.mesh);
 
@@ -6087,6 +6109,29 @@ export class YakmeshNode {
     // Announce a new network — landmark role. Signs the proposal with
     // the Hourglass OTS when the pq-bridge is up (unsigned announcements
     // are gossiped flagged; receivers weight them accordingly).
+    // STUPA broadcast origination — the beacon's operator surface. Payload is
+    // control-plane JSON; bulk material rides TME and broadcasts CARRY THE
+    // ANNOUNCEMENT (hash+ref), never the mass. Loopback-only like all admin.
+    app.post('/api/stupa/broadcast', localAdmin, async (req, res) => {
+      if (!isLoopback(req)) return res.status(403).json({ error: 'loopback only' });
+      if (!this.mesh?.stupa) return res.status(503).json({ error: 'stupa not wired' });
+      const { payload, priority, ttl, confirmDelivery } = req.body || {};
+      if (!payload || typeof payload !== 'object') {
+        return res.status(400).json({ error: 'payload object required' });
+      }
+      const result = this.mesh.stupa.broadcast(payload, {
+        priority: typeof priority === 'number' ? priority : 0,
+        ...(ttl ? { ttl } : {}),
+        confirmDelivery: !!confirmDelivery,
+        onDeliveryConfirm: confirmDelivery ? (r) => {
+          log.info('STUPA delivery confirmed', {
+            id: r.messageId?.slice(0, 12), received: r.receivedCount, expected: r.expectedCount,
+          });
+        } : undefined,
+      });
+      res.json({ ok: true, ...result, peers: this.mesh.stupa.peers.size });
+    });
+
     app.post('/api/update/announce', localAdmin, async (req, res) => {
       if (!isLoopback(req)) return res.status(403).json({ error: 'loopback only' });
       const { newCodeHash, changelog, sourceUrl, effectiveTime, packagePath, actDelaySeconds, actInEpochs } = req.body || {};
