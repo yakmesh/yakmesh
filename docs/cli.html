@@ -709,7 +709,7 @@
                 <div>
                     <div class="flex items-center gap-3">
                         <h1 class="text-4xl font-bold">CLI Commands</h1>
-                        <span class="theme-badge text-xs px-2 py-1 rounded-full"><span data-docver>v3.5.15</span></span>
+                        <span class="theme-badge text-xs px-2 py-1 rounded-full"><span data-docver>v3.5.18</span></span>
                     </div>
                     <p class="theme-accent">Command-line interface for YAKMESH nodes</p>
                 </div>
@@ -993,6 +993,30 @@ curl -X POST http://localhost:3080/api/update/apply</code></pre>
                     <code>packagePath</code> is given.
                 </p>
 
+                <h4 class="font-semibold mb-3">pq-bridge copy-out execution + landing witness (<span data-docver>v3.5.18</span>)</h4>
+                <p class="text-mountain-300 mb-4">
+                    The vendored pq-bridge inside the install tree is pure upgrade payload — it never
+                    executes in place. When no external bridge is adopted, the supervisor copies it to a
+                    hash-named path under <code>data/bin/yakos-pq-bridge-&lt;sha16&gt;</code> and runs the copy,
+                    so the upgrade overlay never contends with a running executable. (Before v3.5.18 the
+                    overlay could collide with the executing in-tree binary — ETXTBSY — which killed ACT
+                    swaps on foreign hosts exactly after perfect coordination.) When an upgrade lands a
+                    new bridge build, the roll to it waits for <strong>verified epoch close</strong> — the
+                    settlement artifact the node writes as the final step of close-out — never a timer, so
+                    the roll never interrupts a signing window. YakOS-native installs are unchanged: the
+                    sealed system bridge on <code>:9995</code> is adopted first and the copy-out path never runs.
+                </p>
+                <p class="text-mountain-300 mb-4">
+                    After a landed upgrade the node witnesses itself to the mesh exactly once per generation
+                    with a signed <code>upgrade:landed</code> rumor carrying the network, generation, package
+                    sha256 and epoch. Because the mesh is fingerprint-gated, the rumor can only transport
+                    between nodes running identical code — receiving it <em>is</em> the cryptographic
+                    same-files proof. Peers journal the signed witness verbatim to
+                    <code>data/upgrade-witnesses.jsonl</code> and surface witnessed landings in
+                    <code>GET /api/update</code>. Rollbacks witness the same way with
+                    <code>direction: "rollback"</code>.
+                </p>
+
                 <h4 class="font-semibold mb-3">Status + rollback</h4>
                 <table class="option-table mb-4">
                     <thead>
@@ -1007,6 +1031,10 @@ curl -X POST http://localhost:3080/api/update/apply</code></pre>
                             <td>Pre-swap backup — copy files back to revert, or let boot-grace do it</td></tr>
                         <tr><td><code>data/supervisor.log</code></td>
                             <td>Supervisor swap + respawn history — first place to look after an upgrade</td></tr>
+                        <tr><td><code>data/bin/</code></td>
+                            <td>Hash-named pq-bridge execution copies — the running bridge lives here, never in-tree (foreign hosts only; adopted system bridges skip this entirely)</td></tr>
+                        <tr><td><code>data/upgrade-witnesses.jsonl</code></td>
+                            <td>Signed peer landing witnesses journaled verbatim — the mesh's auditable same-files proof record</td></tr>
                     </tbody>
                 </table>
                 <p class="text-mountain-300 mb-4">
@@ -1585,11 +1613,11 @@ Triangulation:
           <a href="version-history.html" class="theme-accent text-sm font-normal ml-auto">full version history →</a>
         </h2>
         <div class="bg-mountain-800 rounded-xl p-6 border border-mountain-700">
-          <p class="text-mountain-300">Introduced in <span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.15</span></span> — Initial CLI.</p>
+          <p class="text-mountain-300">Introduced in <span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.18</span></span> — Initial CLI.</p>
           <ul class="space-y-1.5 text-mountain-300 mt-3">
-            <li><span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.15</span></span> — Bookmark CLI commands</li>
+            <li><span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.18</span></span> — Bookmark CLI commands</li>
 
-            <li><span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.15</span></span> — Remote bookmark + domain transfer commands</li>
+            <li><span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.18</span></span> — Remote bookmark + domain transfer commands</li>
           
           </ul>
         </div>
