@@ -35,7 +35,7 @@ export const SIZE_LIMITS = {
   // the designed data-class allowance is unreachable through the encrypted
   // channel (2026-12-03 round-7: 451KB upgrade slices — correctly sized at
   // 8/3× + ~20KB PQ per update-transfer.js — rejected wholesale).
-  maxPayloadSizes: { gossip: 256 * 1024, handshake: 8 * 1024, listing: 128 * 1024, data: 512 * 1024, tme_slice: 512 * 1024, replicate: 512 * 1024, annex: 576 * 1024 },
+  maxPayloadSizes: { gossip: 256 * 1024, handshake: 8 * 1024, listing: 128 * 1024, data: 512 * 1024, tme_slice: 512 * 1024, replicate: 512 * 1024, annex: 576 * 1024, stupa: 64 * 1024, stupa_receipt: 8 * 1024 },
   maxDepth: 10,
   maxArrayLength: 1000,
   maxStringLength: 100000,

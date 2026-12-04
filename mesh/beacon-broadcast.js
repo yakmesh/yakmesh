@@ -674,6 +674,14 @@ class StupaBroadcast {
       // Forward to peers (if TTL allows)
       const forwarded = this._forwardMessage(message);
 
+      // Pump signal for relays — originated broadcasts fire this in
+      // broadcast(), but relayed copies only exist after _forwardMessage
+      // enqueues them. Without this signal the flood stalls at hop one:
+      // the integrator's drain never learns there is work. (2026-12-03)
+      if (forwarded.length > 0) {
+        this.onBroadcast({ message: message.serialize(), peerCount: forwarded.length, relay: true });
+      }
+
       return {
         accepted: true,
         messageId: message.id,

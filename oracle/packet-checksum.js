@@ -82,9 +82,13 @@ export const CHECKSUM_PREFIX = 'YPC27:v1:';
  * @returns {string}
  */
 export function checksumToWire(checksum) {
-  const trits = checksum.toTypedArray();
+  // Balanced ternary {-1,0,+1} is the wire canonical — the reader validates
+  // it strictly. toTypedArray() would emit F3 residues {0,1,2}, which the
+  // reader rightfully rejects: the pair could never round-trip any checksum
+  // bearing a 2-trit (99.998% of them) — born broken, fixed 2026-12-04.
+  const trits = checksum.toBalancedArray();
   // Pack trits as int8 and base64-encode
-  const buffer = Buffer.from(trits);
+  const buffer = Buffer.from(Int8Array.from(trits));
   return CHECKSUM_PREFIX + buffer.toString('base64');
 }
 

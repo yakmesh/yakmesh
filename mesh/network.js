@@ -65,6 +65,10 @@ import { JhilkeCoordinator } from './jhilke.js';
 // MessageValidator + SafeJsonParser — size limits, depth checks, proto pollution guard
 import MessageValidator, { SafeJsonParser, SIZE_LIMITS } from './message-validator.js';
 
+// STUPA — priority broadcast beacon (the engine is transport-agnostic;
+// the mesh IS its transport)
+import { StupaBroadcast, STUPA_CONFIG } from './beacon-broadcast.js';
+
 // Hardware capabilities for HELLO/WELCOME peer exchange
 import { getCapabilities } from '../utils/accel.js';
 
@@ -121,6 +125,10 @@ export const MandalaMessageTypes = {
   // Admission (capacity management)
   REDIRECT: 'redirect',     // Forward peer to another node with capacity
   HOLD: 'hold',           // SAMUHA — peer queued pending a free slot
+
+  // STUPA — priority broadcast beacon (explicit broadcast, not gossip)
+  STUPA: 'stupa',               // Broadcast signal (flood with priority)
+  STUPA_RECEIPT: 'stupa_receipt', // Proof-of-receipt returning toward origin
 };
 
 // Backward compatibility alias
@@ -236,6 +244,26 @@ export class MandalaNetwork {
     });
     this.safeJsonParser = new SafeJsonParser();
 
+    // STUPA — priority broadcast beacon. The engine is transport-agnostic
+    // by design; here the mesh becomes its transport: fanout rides the
+    // canonical sendTo path (ratchet-signed once start() initializes it,
+    // ANNEX-wrapped like all peer traffic), delivery receipts return along
+    // the reverse arrival path. Constructor-placed: unlike ANNEX/JHILKE it
+    // needs no async resource, and the wiring stays exercisable in tests.
+    this.stupa = new StupaBroadcast({
+      nodeId: this.identity.identity.nodeId,
+      onBroadcast: () => this._stupaDrain(),
+      onReceive: ({ message, receipt }) => this._stupaReceived(message, receipt),
+      onReceipt: ({ receipt }) => this.emit('stupa-receipt', receipt),
+    });
+    // Reverse-path memory: messageId → the peer the signal ARRIVED from.
+    // Receipts travel back along the flood tree — each hop strictly
+    // closer to the origin, so forwarding cannot loop. Bounded: the
+    // dedup window makes older entries meaningless anyway.
+    this._stupaArrival = new Map();
+    this.on(MessageTypes.STUPA, (msg, ws, senderNodeId) => this._handleStupa(msg, senderNodeId));
+    this.on(MessageTypes.STUPA_RECEIPT, (msg, ws, senderNodeId) => this._handleStupaReceipt(msg, senderNodeId));
+
     this._setupDefaultHandlers();
   }
 
@@ -336,6 +364,7 @@ export class MandalaNetwork {
           { attestationTTL: 60000 }
         );
         log.info('TRIBHUJ ratchet + gateway attestation initialized');
+
 
         this._startPingLoop();
         return;
@@ -1283,6 +1312,9 @@ export class MandalaNetwork {
       // AGUWA: register peer for Kuramoto phase tracking
       if (msg.capabilities) aguwa.addPeer(nodeId, msg.capabilities);
 
+      // STUPA: register the peer for broadcast fanout
+      if (this.stupa) this.stupa.addPeer(nodeId);
+
       if (peerEndpoint && !ws._outboundEndpoint) {
         log.debug('Learned peer endpoint from inbound connection', { peer: peerTag(nodeId), endpoint: peerEndpoint });
       }
@@ -1538,6 +1570,9 @@ export class MandalaNetwork {
 
       // AGUWA: register peer for Kuramoto phase tracking
       if (msg.capabilities) aguwa.addPeer(nodeId, msg.capabilities);
+
+      // STUPA: register the peer for broadcast fanout
+      if (this.stupa) this.stupa.addPeer(nodeId);
 
       if (peerEndpoint && !ws._outboundEndpoint) {
         log.debug('Learned peer endpoint from WELCOME', { peer: peerTag(nodeId), endpoint: peerEndpoint });
@@ -2033,6 +2068,86 @@ export class MandalaNetwork {
     }
   }
 
+  /**
+   * Drain the STUPA outbound priority queue onto the wire. The engine
+   * enqueues one copy per registered peer of each message; the drain
+   * transmits each UNIQUE message once per eligible peer, in priority
+   * order — a competing burst drains REVOCATION-first by design.
+   */
+  _stupaDrain() {
+    if (!this.stupa) return;
+    const seen = new Set();
+    let msg;
+    while ((msg = this.stupa.outboundQueue.dequeue())) {
+      if (seen.has(msg.id)) continue;
+      seen.add(msg.id);
+      this._stupaFanout(msg);
+    }
+  }
+
+  /**
+   * Fan one STUPA signal out to all eligible peers. Hop-path and origin
+   * exclusion mirror the engine's forwarding rules; sendTo supplies
+   * ratchet signing, tribhuj cert attachment, and relay fallback.
+   */
+  _stupaFanout(stupaMessage) {
+    const envelope = { type: MessageTypes.STUPA, stupa: stupaMessage.serialize() };
+    for (const [nodeId] of this.peers) {
+      if (stupaMessage.hopPath.includes(nodeId)) continue;
+      if (nodeId === stupaMessage.originNodeId) continue;
+      this.sendTo(nodeId, { ...envelope });
+    }
+  }
+
+  /**
+   * Inbound STUPA signal — record reverse-path memory, then engine receive.
+   * Arrival is recorded BEFORE dedup: any peer that sent us the signal is a
+   * valid reverse hop (strictly closer to the origin on the flood tree).
+   */
+  _handleStupa(msg, senderNodeId) {
+    if (!this.stupa) return;
+    const data = msg?.stupa || msg;
+    const id = data?.id;
+    if (id && senderNodeId && senderNodeId !== this.identity.identity.nodeId) {
+      this._stupaArrival.set(id, senderNodeId);
+      if (this._stupaArrival.size > 4096) {
+        this._stupaArrival.delete(this._stupaArrival.keys().next().value);
+      }
+    }
+    const result = this.stupa.receive(data);
+    if (!result.accepted && result.reason !== 'Duplicate message') {
+      log.debug('STUPA signal rejected', { reason: result.reason, from: peerTag(senderNodeId) });
+    }
+  }
+
+  /**
+   * Engine accepted a signal — surface it to the application layer and
+   * return the delivery receipt along the reverse arrival path.
+   */
+  _stupaReceived(message, receipt) {
+    this.emit('stupa-message', message);
+    const returnTo = this._stupaArrival.get(message.id);
+    if (!returnTo) return;
+    this.sendTo(returnTo, { type: MessageTypes.STUPA_RECEIPT, receipt });
+  }
+
+  /**
+   * Inbound delivery receipt. If it is ours (we originated the signal) the
+   * engine's collector accepts it. Otherwise forward it one hop further
+   * along the reverse path — strictly toward the origin, loop-free.
+   */
+  _handleStupaReceipt(msg, senderNodeId) {
+    if (!this.stupa) return;
+    const data = msg?.receipt || msg;
+    const result = this.stupa.processReceipt(data);
+    if (!result.accepted) {
+      const returnTo = this._stupaArrival.get(data?.messageId);
+      if (returnTo && returnTo !== senderNodeId) {
+        this.sendTo(returnTo, { type: MessageTypes.STUPA_RECEIPT, receipt: data });
+      }
+    }
+  }
+
   _handleDisconnect(ws) {
     // SAMUHA: drop any HOLD-queue entries waiting on this socket
     for (let i = this._holdQueue.length - 1; i >= 0; i--) {
@@ -2090,6 +2205,7 @@ export class MandalaNetwork {
       this.jhilke.cleanupPeer(nodeId);
     }
     aguwa.removePeer(nodeId);
+    if (this.stupa) this.stupa.removePeer(nodeId);
     this.peers.delete(nodeId);
     this.emit('peer-disconnected', nodeId);
   }
