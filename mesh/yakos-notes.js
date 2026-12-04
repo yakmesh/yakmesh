@@ -411,3 +411,39 @@ export async function notifyDependentRestart({ units = [], direction = 'upgrade'
     expire_ms: 10 * 60 * 1000,
   });
 }
+
+// ── STUPA signal surface ─────────────────────────────────────────────
+// The beacon's materialization layer: a broadcast that crosses the mesh
+// is system state the operator should SEE. The daemon channel is the same
+// one upgrade offers ride — the yakbar ticker and notes bay consume the
+// shared history, so one say reaches every surface. Priority maps the
+// stupa tiers onto urgency/expiry: ROUTINE speaks quietly and leaves,
+// CRITICAL/REVOCATION persist without expiry — they are unresolved state
+// by definition, and the operator's dismissal IS the acknowledgement
+// (the 2026-12-03 ruling: urgent notes stay until interacted with).
+const STUPA_NOTE_STYLE = {
+  0: { urgency: 0, expire_ms: 2 * 60 * 1000 },   // ROUTINE
+  1: { urgency: 0, expire_ms: 5 * 60 * 1000 },   // PRIORITY
+  2: { urgency: 1, expire_ms: 10 * 60 * 1000 },  // IMMEDIATE
+  3: { urgency: 1, expire_ms: 15 * 60 * 1000 },  // FLASH
+  4: { urgency: 2, expire_ms: 0 },               // CRITICAL — persistent
+  5: { urgency: 2, expire_ms: 0 },               // REVOCATION — persistent
+};
+const STUPA_PRIORITY_NAMES = ['ROUTINE', 'PRIORITY', 'IMMEDIATE', 'FLASH', 'CRITICAL', 'REVOCATION'];
+
+export async function notifyStupaSignal(message) {
+  if (!isIntegrated()) return false;
+  const prio = Number.isInteger(message?.priority) ? message.priority : 0;
+  const style = STUPA_NOTE_STYLE[prio] || STUPA_NOTE_STYLE[0];
+  const prioName = STUPA_PRIORITY_NAMES[prio] || 'ROUTINE';
+  const origin = (message?.originNodeId || '').slice(-8) || 'unknown';
+  const raw = message?.payload == null ? ''
+    : (typeof message.payload === 'object' ? JSON.stringify(message.payload) : String(message.payload));
+  return postNote({
+    app: 'yakmesh',
+    summary: `STUPA ${prioName} — ${origin}`,
+    body: clean(raw, 200) || '(empty payload)',
+    urgency: style.urgency,
+    expire_ms: style.expire_ms,
+  });
+}

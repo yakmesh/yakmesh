@@ -830,6 +830,9 @@ export class YakmeshNode {
           hops: message.hopPath?.length || 0,
           payloadKeys: message.payload ? Object.keys(message.payload).slice(0, 6) : [],
         });
+        // The beacon materializes: every surface that reads the notes
+        // history — toasts, the yakbar ticker, the bay — lights at once.
+        yakosNotes.notifyStupaSignal(message).catch(() => { });
       });
       this.mesh.on('stupa-receipt', (receipt) => {
         log.info('STUPA delivery receipt', {
