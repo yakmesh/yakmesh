@@ -833,7 +833,78 @@ export class YakmeshNode {
         // The beacon materializes: every surface that reads the notes
         // history — toasts, the yakbar ticker, the bay — lights at once.
         yakosNotes.notifyStupaSignal(message).catch(() => { });
+
+        // SHERPA consumption — presence announcements are discovery input
+        // by design (atlas: presence broadcast is "the input to peer
+        // awareness"). A presence that crossed the mesh reaches peers the
+        // HTTP crawl never can — LAN-only, NATed, mesh-internal nodes.
+        if (message.payload?.kind === 'sherpa:presence') {
+          this._consumePresence(message);
+        }
       });
+
+      // STUPA presence announcer — periodic ROUTINE heartbeat carrying
+      // capability/availability. Sherpa's own beacon crawls reach outward
+      // over HTTP; this flow carries the same awareness THROUGH the mesh.
+      this._presenceTimer = setInterval(() => this._announcePresence(), 60000);
+      this._presenceTimer.unref?.();
+      setTimeout(() => this._announcePresence(), 5000).unref?.();
+      this._presenceBook = new Map();  // nodeId → { availability, capabilities, ts }
+
+      // The announcement shape: presence is CONTROL-PLANE data — small,
+      // signed by the wire, expiring by cadence. Availability rides so
+      // SAMUHA-class consumers can weigh peer load without probing.
+      this._announcePresence = () => {
+        if (!this.mesh?.stupa || !this.sherpa) return;
+        let availability = null;
+        try {
+          const st = this.mesh.getSamuhaStatus?.();
+          if (st) availability = {
+            utilization: st.utilization ?? null,
+            band: st.band ?? null,
+            peers: st.peerCount ?? st.peers ?? null,
+          };
+        } catch { }
+        this.mesh.stupa.broadcast({
+          kind: 'sherpa:presence',
+          nodeId: this.identity.identity.nodeId,
+          persistentId: this.identity.getPersistentId?.() || null,
+          networkName: this.genesisNetwork?.networkName || null,
+          endpoints: {
+            ws: this.sherpa.wsEndpoint || null,
+            relay: this.sherpa.relayEndpoint || null,
+            self: this.sherpa.selfEndpoint || null,
+          },
+          capabilities: this.sherpa.capabilities || {},
+          availability,
+          ts: Date.now(),
+        }, { priority: 0, ttl: 6 });  // ROUTINE — presence is chatter, not alarm
+      };
+
+      this._consumePresence = (message) => {
+        const pl = message.payload;
+        if (!pl?.nodeId || pl.nodeId === this.identity.identity.nodeId) return;
+        // freshness guard — replays and stale relays carry no awareness
+        if (!pl.ts || Date.now() - pl.ts > 10 * 60 * 1000) return;
+        if (this.sherpa?.registry) {
+          this.sherpa.registry.upsert({
+            nodeId: pl.nodeId,
+            networkName: pl.networkName,
+            endpoint: pl.endpoints?.self || null,
+            wsEndpoint: pl.endpoints?.ws || null,
+            relayEndpoint: pl.endpoints?.relay || null,
+            capabilities: pl.capabilities || null,
+            lastSeen: pl.ts,
+          });
+        }
+        this._presenceBook?.set(pl.nodeId, {
+          persistentId: pl.persistentId || null,
+          availability: pl.availability,
+          capabilities: pl.capabilities || null,
+          ts: pl.ts,
+        });
+        log.debug('STUPA presence consumed', { from: pl.nodeId.slice(-8), persistentId: pl.persistentId });
+      };
       this.mesh.on('stupa-receipt', (receipt) => {
         log.info('STUPA delivery receipt', {
           id: receipt.messageId?.slice(0, 12),
@@ -6026,7 +6097,11 @@ export class YakmeshNode {
     // SAMUHA admission-control status — utilization, verdict tallies,
     // live HOLD queue depth/waiters
     app.get('/api/samuha', (req, res) => {
-      res.json(this.mesh.getSamuhaStatus());
+      const presence = {};
+      for (const [nodeId, entry] of (this._presenceBook || [])) {
+        presence[nodeId.slice(-8)] = entry;
+      }
+      res.json({ ...this.mesh.getSamuhaStatus(), stupaPresence: presence });
     });
 
     // AGUWA Kuramoto status — canonical /api surface (same payload as /time/aguwa)
