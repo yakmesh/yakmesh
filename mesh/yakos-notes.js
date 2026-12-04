@@ -434,6 +434,11 @@ const STUPA_PRIORITY_NAMES = ['ROUTINE', 'PRIORITY', 'IMMEDIATE', 'FLASH', 'CRIT
 export async function notifyStupaSignal(message) {
   if (!isIntegrated()) return false;
   const prio = Number.isInteger(message?.priority) ? message.priority : 0;
+  // ROUTINE never materializes: priority 0 is mesh coordination chatter
+  // (presence heartbeats, topology housekeeping) — control-plane traffic,
+  // not operator information. The journal still carries it; the user
+  // surface is for what deserves attention. The ladder starts at PRIORITY.
+  if (prio === 0) return false;
   const style = STUPA_NOTE_STYLE[prio] || STUPA_NOTE_STYLE[0];
   const prioName = STUPA_PRIORITY_NAMES[prio] || 'ROUTINE';
   const origin = (message?.originNodeId || '').slice(-8) || 'unknown';

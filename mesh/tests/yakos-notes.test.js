@@ -20,7 +20,7 @@ const xdg = mkdtempSync(join(tmpdir(), 'yaknotes-test-'));
 process.env.XDG_RUNTIME_DIR = xdg;
 process.env.WAYLAND_DISPLAY = 'wayland-test';
 
-const { notifyUpgradeOffer, resolveUpgradeOfferNote } = await import('../yakos-notes.js');
+const { notifyUpgradeOffer, resolveUpgradeOfferNote, notifyStupaSignal } = await import('../yakos-notes.js');
 
 describe('yakos-notes upgrade consent surface', () => {
   let server;
@@ -131,5 +131,71 @@ describe('yakos-notes upgrade consent surface', () => {
       newCodeHash: 'never-notified-hash-0000',
     });
     expect(resolved).toBe(false);
+  });
+});
+
+
+describe('stupa materialization ladder — ROUTINE never hits the surface', () => {
+  let server;
+  let captured;
+  const sockPath = join(xdg, 'yaknotes-wayland-test.sock');
+
+  beforeEach(async () => {
+    captured = [];
+    server = net.createServer((conn) => {
+      let buf = '';
+      conn.on('data', (d) => {
+        buf += d.toString();
+        let idx;
+        while ((idx = buf.indexOf('\n')) !== -1) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (line) {
+            let msg = null;
+            try { msg = JSON.parse(line); captured.push(msg); } catch { }
+            if (msg?.act === 'say') conn.write(JSON.stringify({ status: 'ok', id: 1 }) + '\n');
+            else if (msg) conn.write(JSON.stringify({ status: 'ok' }) + '\n');
+          }
+        }
+      });
+    });
+    await new Promise((res) => server.listen(sockPath, res));
+  });
+
+  afterEach(async () => {
+    await new Promise((res) => server.close(res));
+  });
+
+  test('ROUTINE (priority 0) posts nothing — mesh chatter is not operator surface', async () => {
+    const posted = await notifyStupaSignal({
+      priority: 0, originNodeId: 'node-x', payload: { kind: 'sherpa:presence' },
+    });
+    expect(posted).toBe(false);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(captured.length).toBe(0);
+  });
+
+  test('PRIORITY (1) materializes quiet-green', async () => {
+    const posted = await notifyStupaSignal({
+      priority: 1, originNodeId: 'node-alpha-1', payload: { test: 1 },
+    });
+    expect(posted).not.toBe(false);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(captured.length).toBeGreaterThan(0);
+    const say = captured.find((m) => m.act === 'say');
+    expect(say).toBeTruthy();
+    expect(say.urgency).toBe(0);  // quiet tier — green, non-intrusive
+  });
+
+  test('CRITICAL (4) materializes urgent + persistent', async () => {
+    const posted = await notifyStupaSignal({
+      priority: 4, originNodeId: 'node-beta-2', payload: { alert: true },
+    });
+    expect(posted).not.toBe(false);
+    await new Promise((r) => setTimeout(r, 150));
+    const say = captured.find((m) => m.act === 'say');
+    expect(say).toBeTruthy();
+    expect(say.urgency).toBe(2);
+    expect(say.expire_ms).toBe(0);  // persistent until dismissal
   });
 });
