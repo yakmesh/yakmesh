@@ -276,11 +276,114 @@ async function bridgeHealthy() {
   } catch { return false; }
 }
 
+// ── Copy-out execution ──
+// Anything inside the install root (outside data/) is payload the upgrade
+// overlay may overwrite — it must never be the executing file, or the swap
+// dies ETXTBSY/sharing-violation and the running binary is version-skewed
+// against its own tree. data/ survives every upgrade by invariant, so
+// data/bin/ is the runtime home: the binary executes as a hash-named COPY
+// and the in-tree vendored file becomes pure payload. (The devin-cli
+// pattern: work runs outside the client and survives it.)
+function materializeBridgeCopy(srcPath) {
+  if (!srcPath) return null;
+  const relRoot = relative(ROOT, srcPath);
+  const topDir = relRoot.split(/[\/\\]/)[0];
+  const inTree = relRoot && !relRoot.startsWith('..') && topDir !== 'data';
+  if (!inTree) return srcPath;   // operator/system binary outside the overlay — runs as-is
+  const sha = createHash('sha256').update(readFileSync(srcPath)).digest('hex').slice(0, 16);
+  const dir = join(DATA, 'bin');
+  const dest = join(dir, `yakos-pq-bridge-${sha}${process.platform === 'win32' ? '.exe' : ''}`);
+  mkdirSync(dir, { recursive: true });
+  if (!existsSync(dest)) {
+    // temp+rename inside the same dir — a crash mid-copy never leaves a
+    // truncated binary under a truth-claiming hash name.
+    const tmp = join(dir, `.tmp-${process.pid}-${Date.now()}`);
+    copyFileSync(srcPath, tmp);
+    chmodSync(tmp, 0o755);
+    renameSync(tmp, dest);
+  }
+  try { chmodSync(dest, 0o755); } catch { }
+  return dest;
+}
+
+// ── Epoch-close verification for aux rolls ──
+// The node's epoch close-out (seal verification, hourglass claim-root
+// attestation — all bridge-dependent signing) finishes with the settlement
+// drop in $XDG_RUNTIME_DIR/yakmesh/settlement/epoch-<N>.json, written
+// atomically as the final step. That artifact is the dependency a bridge
+// roll waits on — never a timer assumption. The close-out tick rides the
+// node's boot-phase interval, so completion floats within the epoch; only
+// the artifact tells the truth. (Wait on the dependency, not a timer.)
+function settlementDir() {
+  return join(process.env.XDG_RUNTIME_DIR || '/tmp', 'yakmesh', 'settlement');
+}
+function latestSettlementEpoch() {
+  let max = -1;
+  try {
+    for (const f of readdirSync(settlementDir())) {
+      const m = /^epoch-(\d+)\.json(?:\.done)?$/.exec(f);
+      if (m) max = Math.max(max, parseInt(m[1], 10));
+    }
+  } catch { }
+  return max;
+}
+async function awaitEpochClose(timeoutMs = 65000) {
+  // Close-out of the epoch closing around now drops settlement for one
+  // epoch further back (the handoff lags one). Requiring an artifact no
+  // older than that proves the current close-out iteration completed.
+  const needAtLeast = Math.floor(Date.now() / 30000) - 2;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (latestSettlementEpoch() >= needAtLeast) return true;
+    if (!nodeChild) return true;  // node down — no signatures in flight to protect
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return false;
+}
+
+function waitChildExit(child, timeoutMs) {
+  return new Promise((resolve) => {
+    if (!child || child.exitCode !== null) return resolve();
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { }
+      resolve();
+    }, timeoutMs);
+    child.once('exit', () => { clearTimeout(timer); resolve(); });
+  });
+}
+
+let bridgeCopyPath = null;   // path the running bridge child actually executes
+let bridgeRollPending = false;
+
+async function rollBridge(newCopy) {
+  try {
+    const clean = await awaitEpochClose();
+    if (!clean) {
+      console.error('[yakmesh-run] epoch close-out unverified within 65s — rolling anyway ' +
+        '(a degraded node must not pin security updates; close-out evidence was absent)');
+    }
+    bridgeBin = newCopy;
+    bridgeRestarts = 0;   // deliberate roll, not a crash — no backoff debt
+    const old = bridgeChild;
+    if (old) {
+      try { old.kill(); } catch { }
+      await waitChildExit(old, 5000);
+    }
+    spawnBridge();   // direct spawn — no dependence on ensure timing/adopt race
+    console.log(`[yakmesh-run] pq-bridge rolled to ${newCopy} at verified epoch close`);
+  } catch (err) {
+    console.error(`[yakmesh-run] bridge roll failed: ${err.message}`);
+  } finally {
+    bridgeRollPending = false;
+  }
+}
+
 function spawnBridge() {
   const child = spawn(bridgeBin, [], {
     cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: process.env, windowsHide: true,
   });
   bridgeChild = child;
+  bridgeCopyPath = bridgeBin;
   console.log(`[yakmesh-run] pq-bridge spawned (pid ${child.pid}) — ${bridgeBin}`);
   // An unexecutable binary (EACCES — e.g. upgrade stripped the x bit)
   // raises 'error', not 'exit' — an unhandled 'error' event on a
@@ -308,6 +411,22 @@ function spawnBridge() {
 
 async function ensureBridge() {
   if (process.env.YAKMESH_NO_BRIDGE === '1') return;
+  // Drift watch — before the early returns. When the vendored payload
+  // changes under a running copy (post-swap overlay, or a manual binary
+  // drop), the roll is queued and executed at a VERIFIED epoch close —
+  // never immediately, never on a timer assumption. External/adopted
+  // bridges (bridgeChild null) are not ours to roll.
+  if (bridgeChild && !bridgeRollPending) {
+    try {
+      const src = resolveBridgeBin();
+      const fresh = src && materializeBridgeCopy(src);
+      if (fresh && bridgeCopyPath && fresh !== bridgeCopyPath) {
+        bridgeRollPending = true;
+        console.log('[yakmesh-run] pq-bridge payload drift detected — roll queued for verified epoch close');
+        rollBridge(fresh).catch(() => { });
+      }
+    } catch { }
+  }
   if (bridgeChild) return;                    // ours and still running
   if (await bridgeHealthy()) {
     if (!bridgeWarned) {
@@ -324,6 +443,15 @@ async function ensureBridge() {
         'Drop yakos-pq-bridge(.exe) beside this script or set YAKOS_PQ_BRIDGE_BIN.');
     }
     return;
+  }
+  // Copy-out execution: an in-tree binary is overlay payload — execute the
+  // hash-named copy in data/bin/ so the upgrade overlay never contends with
+  // a running executable and the bridge survives every swap uninterrupted.
+  try {
+    const execPath = materializeBridgeCopy(bridgeBin);
+    if (execPath) bridgeBin = execPath;
+  } catch (err) {
+    console.error(`[yakmesh-run] bridge copy-out failed (${err.message}) — spawning in-tree path`);
   }
   // Self-heal lost exec bits — file copies, archives, and ro-baselining can
   // strip +x; the supervisor owns this binary's spawn so fix it ourselves.

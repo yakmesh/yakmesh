@@ -37,7 +37,7 @@ import readline from 'node:readline';
 import { NetworkIdentity } from '../oracle/network-identity.js';
 import { UpdateTransfer } from '../utils/update-transfer.js';
 import { zipEntries, zipStore, walk as walkUpgradeFiles } from '../utils/in-place-upgrade.js';
-import { existsSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync, renameSync, readdirSync } from 'fs';
+import { existsSync, readFileSync, statSync, writeFileSync, appendFileSync, rmSync, mkdirSync, renameSync, readdirSync } from 'fs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { mkdir } from 'node:fs/promises';
@@ -1113,6 +1113,13 @@ export class YakmeshNode {
       if (topic === 'upgrade:proposal') {
         this._handleUpgradeProposal(data, origin);
       }
+
+      // Handle post-upgrade landing witnesses — the rumor can only ride
+      // this mesh when the sender's codebase fingerprint equals ours, so
+      // the transport itself is the same-files proof.
+      if (topic === 'upgrade:landed') {
+        this._handleUpgradeLanded(data, origin);
+      }
     });
 
     // 4b. Start periodic time heartbeat gossip broadcast
@@ -1935,6 +1942,92 @@ export class YakmeshNode {
         this.mesh.on('peer-registered', onFirstPeer);
       }
     }
+
+    // Post-upgrade landing witness — not ACT-specific: manual CLI upgrades
+    // land through the same generation marker and witness the same way.
+    this._armUpgradeWitness();
+  }
+
+  /**
+   * Arm the post-upgrade landing witness. Any legitimate deployment
+   * mutation carries the supervisor's tree-generation marker; when this
+   * boot follows one, the node witnesses its own landing to the mesh
+   * exactly once per generation. The rumor is ML-DSA-signed and can only
+   * ride the fingerprint-gated mesh — a peer receiving it holds
+   * cryptographic proof the sender runs the same codebase.
+   */
+  _armUpgradeWitness() {
+    if (!this.gossip || !this.mesh) return;
+    let marker = null;
+    try {
+      marker = JSON.parse(readFileSync(
+        join(import.meta.dirname, '..', 'tree-generation.json'), 'utf8'));
+    } catch { return; }
+    if (!marker?.generation || !marker.at) return;
+    if (marker.direction !== 'upgrade' && marker.direction !== 'rollback') return;
+    const FRESH_MS = 24 * 60 * 60 * 1000;
+    if (Date.now() - marker.at > FRESH_MS) return;   // stale boot artifact
+    const witnessFile = join(import.meta.dirname, '..', 'data', 'upgrade-witness.json');
+    let last = 0;
+    try { last = JSON.parse(readFileSync(witnessFile, 'utf8')).generation || 0; } catch { }
+    if (marker.generation <= last) return;           // already witnessed
+    const fire = () => {
+      if (Date.now() - marker.at > FRESH_MS) return; // first peer may arrive hours in
+      const payload = {
+        networkName: this.genesisNetwork?.networkName || null,
+        networkId: this.genesisNetwork?.networkId || null,
+        generation: marker.generation,
+        direction: marker.direction,
+        packageSha256: marker.packageSha256 || null,
+        epoch: getCanonicalEpoch(),
+        persistentId: this.identity?.getPersistentId?.() || null,
+        nodeId: this.identity?.identity?.nodeId || null,
+        landedAt: marker.at,
+      };
+      this.gossip.spreadRumor('upgrade:landed', payload);
+      log.warn('UPGRADE: landing witnessed to mesh', {
+        network: payload.networkName, generation: payload.generation,
+        direction: payload.direction, epoch: payload.epoch,
+      });
+      try {
+        writeFileSync(witnessFile, JSON.stringify({
+          generation: marker.generation, witnessedAt: Date.now(),
+          networkId: payload.networkId,
+        }));
+      } catch (e) { log.warn('UPGRADE: witness record write failed', { error: e.message }); }
+    };
+    if (this.mesh.peers?.size > 0) {
+      setTimeout(fire, 5000);   // let gossip stabilize — same contract as ACT boot
+    } else {
+      const onFirstPeer = () => {
+        this.mesh.off('peer-registered', onFirstPeer);
+        setTimeout(fire, 5000);
+      };
+      this.mesh.on('peer-registered', onFirstPeer);
+    }
+  }
+
+  /**
+   * Witness a peer's post-upgrade landing. The rumor could only have
+   * ridden this mesh if the sender's codebase fingerprint equals ours —
+   * the transport IS the same-files proof. The signed witness is
+   * persisted verbatim so the mesh's collective landing is a durable,
+   * auditable record rather than ephemeral chatter.
+   */
+  _handleUpgradeLanded(data, origin) {
+    if (!data || origin === this.identity.identity.nodeId) return;
+    if (!data.generation || !data.networkId) return;
+    if (!this._landedPeers) this._landedPeers = new Map();
+    const key = data.persistentId || origin;
+    this._landedPeers.set(key, { ...data, origin, witnessedAt: Date.now() });
+    log.info('UPGRADE: peer landing witnessed', {
+      peer: peerTag(origin), network: data.networkName,
+      generation: data.generation, direction: data.direction,
+    });
+    try {
+      appendFileSync(join(import.meta.dirname, '..', 'data', 'upgrade-witnesses.jsonl'),
+        JSON.stringify({ ...data, origin, witnessedAt: new Date().toISOString() }) + '\n');
+    } catch (e) { log.warn('UPGRADE: witness journal append failed', { error: e.message }); }
   }
 
   /**
@@ -6174,6 +6267,15 @@ export class YakmeshNode {
         supervised: process.env.YAKMESH_SUPERVISED === '1',
         trustedAnnouncers: this.config.updates?.trustedAnnouncers || [],
         autoConsent: process.env.YAKMESH_ACT_AUTO_CONSENT === 'true',
+        // Witnessed peer landings — signed same-files proof objects,
+        // journaled verbatim in data/upgrade-witnesses.jsonl.
+        landedPeers: this._landedPeers
+          ? [...this._landedPeers.values()].map(p => ({
+            peer: p.persistentId || p.origin,
+            network: p.networkName, generation: p.generation,
+            direction: p.direction, epoch: p.epoch,
+          }))
+          : [],
         // Honest bridge report — offer signature verification, hourglass
         // signing, and hardware proofs all depend on this being true.
         pqBridge: {
