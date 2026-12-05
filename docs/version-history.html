@@ -636,6 +636,7 @@
       <li class="sidebar-section"><span>📘 Guides</span></li>
       <li><a href="index.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-home"/></svg> <span>Overview</span></a></li>
       <li><a href="getting-started.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>Getting Started</span></a></li>
+      <li><a href="upgrades.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>Mesh Upgrades</span></a></li>
       <li><a href="tutorials.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-book"/></svg> <span>Tutorials</span></a></li>
       <li><a href="gumba-tutorial.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-gumba"/></svg> <span>GUMBA Tutorial</span></a></li>
       <li class="sidebar-section"><span>🐃 Protocol Stack</span></li>
@@ -669,6 +670,7 @@
       <li><a href="tivra.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-tivra"/></svg> <span>TIVRA</span></a></li>
       <li><a href="prahari.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-prahari"/></svg> <span>PRAHARI</span></a></li>
       <li><a href="dharma.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-dharma"/></svg> <span>DHARMA</span></a></li>
+      <li><a href="batto.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-sherpa"/></svg> <span>BATTO</span></a></li>
       <li><a href="seva.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-seva"/></svg> <span>SEVA</span></a></li>
       <li><a href="darbar.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-darbar"/></svg> <span>DARBAR</span></a></li>
       <li><a href="docs-bundle.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-granth"/></svg> <span>GRANTH</span></a></li>
@@ -722,7 +724,27 @@
               <tr><th>Version</th><th>Date</th><th>Highlights</th></tr>
             </thead>
             <tbody>
+                        <tr>
+              <td class="whitespace-nowrap"><span class="theme-badge px-2 py-1 rounded font-semibold">v3.5.25</span></td>
+              <td class="whitespace-nowrap text-mountain-400 text-sm">2026-12-05</td>
+              <td class="text-mountain-300">Composition validation round — first fully-coordinated live ACT execution in production: both nodes transitioned at the canonical epoch boundary and completed witnessed landings in 42 seconds; first BATTO trail artifacts sealed on real transitions. Transfer machinery validated at 36&nbsp;MB in 17 seconds over the lifeline wire.</td>
+            </tr>
             <tr>
+              <td class="whitespace-nowrap"><span class="theme-badge px-2 py-1 rounded font-semibold">v3.5.24</span></td>
+              <td class="whitespace-nowrap text-mountain-400 text-sm">2026-12-05</td>
+              <td class="text-mountain-300">Fixed-machinery groundpoint — update-transfer flood regression revert (encoder slices are pre-serialized wire form). Deployed manually to establish correct delivery machinery before the validating round.</td>
+            </tr>
+            <tr>
+              <td class="whitespace-nowrap"><span class="theme-badge px-2 py-1 rounded font-semibold">v3.5.23</span></td>
+              <td class="whitespace-nowrap text-mountain-400 text-sm">2026-12-05</td>
+              <td class="text-mountain-300">BATTO production wiring — trail artifacts seal on real transition landings, Hourglass-signed and journaled to <code>data/trail-artifacts.jsonl</code>.</td>
+            </tr>
+            <tr>
+              <td class="whitespace-nowrap"><span class="theme-badge px-2 py-1 rounded font-semibold">v3.5.22</span></td>
+              <td class="whitespace-nowrap text-mountain-400 text-sm">2026-12-04</td>
+              <td class="text-mountain-300">update-transfer triple root fix — bulk signature exemption for self-authenticating TME slices, lifeline wire routing for package floods, flood/reconstruction wire-form alignment. First live witness firing on network <code>pauli-simplex-flow</code>.</td>
+            </tr>
+<tr>
               <td class="whitespace-nowrap"><span class="theme-badge px-2 py-1 rounded font-semibold">v3.5.21</span></td>
               <td class="whitespace-nowrap text-mountain-400 text-sm">2026-12-04</td>
               <td class="text-mountain-300">BATTO trail artifacts — Hourglass-sealed network-transition records (networkName/buildHash/generation/epoch + signer continuity) with YPC-27 envelope integrity: the portable "we went here" proof a returning peer can verify across the fingerprint wall. Strike enforcement instantiation — the dormant consequence layer wakes: persistentId becomes a first-class strike key beside hardware fingerprint (shedding it costs all accumulated KARMA), admission refuses banned identities before capacity logic, the DHARMA→strike bridge wires severe content violations into standing one-directionally, and katha message flow gains the delivery gate. StrikeEvent serialization no longer drops the evidence the audit trail exists to keep.</td>
