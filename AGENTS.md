@@ -31,3 +31,8 @@ YakMesh is the networking and identity layer for the YakMesh suite. This is the 
 
 ## Full Details
 YakForge file I/O, model manager, and v2.1.0 feature details are in **mind.md**.
+
+## Docs Pipeline — canonical edit tree (HARD RULE)
+- Edit documentation in `../website/docs/` — NEVER directly in `yakmesh-node/docs/`.
+- `scripts/build-docs-bundle.mjs` mirror-syncs website→node and **deletes extras**: anything authored in `yakmesh-node/docs/` is erased on the next build.
+- Flow: edit website/docs → `node scripts/update-docs-nav.cjs` in the website tree → `node scripts/build-docs-bundle.mjs` → verify content → commit → verify git objects landed (`git show HEAD:<path>`).
