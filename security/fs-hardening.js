@@ -110,6 +110,8 @@ export class FileGuardian extends EventEmitter {
   #baselineHash;
   #baselineMtime;
   #baselineSize;
+  #regenerator = null;
+  #healAttempts = [];
   #locked;
   #watcher;
   #checkInterval;
@@ -288,6 +290,54 @@ export class FileGuardian extends EventEmitter {
    * Used after startup grace period so that HIGH-level files capture
    * their post-initialization state (e.g. node-key.json after derivation).
    */
+  /**
+   * Register the owning subsystem's regenerator — the function that rewrites
+   * this file's legitimate content from live running truth. The live node is
+   * the authority: identity files are serializations OF the running node, so
+   * a healed file is regenerated from memory/derivation, never restored from
+   * backups. Detection is never suppressed — the tamper event still emits and
+   * rides to SANGHA; healing only stops the damage and the alert storm.
+   */
+  setRegenerator(fn) {
+    this.#regenerator = fn;
+  }
+
+  /**
+   * Attempt regenerative self-heal after a tamper detection. Rate-limited:
+   * a persistent writer must not be fought in a hot loop — after 3 heals in
+   * an hour the guardian stays in alert-only mode and says so loudly.
+   */
+  async #attemptHeal(event) {
+    if (!this.#regenerator) return;
+    const now = Date.now();
+    this.#healAttempts = this.#healAttempts.filter(t => now - t < 3600000);
+    if (this.#healAttempts.length >= 3) {
+      log.error('🚨 regenerative healing exhausted — staying in alert-only mode (persistent writer?)', {
+        path: this.#filePath, healsInHour: this.#healAttempts.length,
+      });
+      return;
+    }
+    this.#healAttempts.push(now);
+    try {
+      log.warn('⚕ regenerative self-heal — rewriting legitimate content from live truth', {
+        path: this.#filePath, level: this.#level, trigger: event.type,
+      });
+      const healed = await this.#regenerator();
+      if (!healed) {
+        log.error('⚕ regenerator declined — file left in tampered state', { path: this.#filePath });
+        return;
+      }
+      await this.#takeBaseline();
+      log.warn('⚕ self-heal complete — content regenerated, guardian re-baselined', {
+        path: this.#filePath,
+        hash: this.#baselineHash?.slice(0, 16) + '...',
+      });
+      this.emit('healed', { path: this.#filePath, level: this.#level, trigger: event.type, timestamp: now });
+    } catch (err) {
+      log.error('⚕ regenerative self-heal failed', { path: this.#filePath, error: err.message });
+    }
+  }
+
   async rebaseline() {
     if (!existsSync(this.#filePath)) return;
     await this.#takeBaseline();
@@ -345,6 +395,8 @@ export class FileGuardian extends EventEmitter {
           timestamp: Date.now(),
         };
         this.emit('tamper', tamperEvent);
+        this.#attemptHeal(tamperEvent).catch(err =>
+          log.error('⚕ heal dispatch failed', { path: this.#filePath, error: err.message }));
         return { valid: false, error: 'Hash mismatch' };
       }
 
@@ -454,6 +506,24 @@ export class FSHardening extends EventEmitter {
     if (level === PROTECTION_LEVEL.CRITICAL) {
       guardian.lock();
     }
+  }
+
+  /**
+   * Register a file's regenerator — wires the owning subsystem's live-truth
+   * rewrite into the guardian's tamper response. Composition-root wiring:
+   * identity modules expose their rewrite paths, server/index.js connects
+   * them here after both subsystems initialize.
+   */
+  registerRegenerator(relPath, fn) {
+    const fullPath = join(this.#dataDir, '..', relPath);
+    const guardian = this.#guardians.get(fullPath);
+    if (!guardian) {
+      log.warn('registerRegenerator: no guardian for path', { path: relPath });
+      return false;
+    }
+    guardian.setRegenerator(fn);
+    log.info('⚕ regenerator wired', { path: relPath });
+    return true;
   }
 
   /**

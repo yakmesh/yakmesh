@@ -678,6 +678,25 @@ export class YakmeshNode {
     // Pass the oracle so it can derive network name from codebase hash
     const dbDir = this.config.database.path.replace(/[/\\\\][^/\\\\]+\.db$/, '');
     this.dataDir = dbDir;  // used by FS hardening + DOKO persistence
+    // ORDERING (2026-12-05, tamper-incident hardening): the instance lock
+    // must be held BEFORE any identity write — a duplicate that only discovers
+    // itself at post-init lock time has already rewritten machine-seed.json and
+    // node-key.json under the running instance's guardian baseline (the 21:56
+    // tamper storm was exactly this). The lock keys on persistentId, which the
+    // seed file carries in plaintext — readable without full identity init.
+    // First boot (no seed file) keeps the post-init acquisition path.
+    try {
+      const seedFilePath = join(dbDir, 'machine-seed.json');
+      if (existsSync(seedFilePath)) {
+        const seedJson = JSON.parse(readFileSync(seedFilePath, 'utf8'));
+        if (seedJson?.persistentId) {
+          await this._acquireHardwareLock(seedJson.persistentId);
+        }
+      }
+    } catch (err) {
+      if (/already running/.test(err.message)) throw err;
+      log.warn('pre-identity instance lock probe failed — continuing to post-init lock', { error: err.message });
+    }
     this.identity = new NodeIdentity(dbDir);
     await this.identity.init(this.config.node.name, this.config.node.region, this.oracle);
 
@@ -3110,14 +3129,15 @@ export class YakmeshNode {
    * startup keeps it out of the mesh entirely. Stale locks (dead pid)
    * are reclaimed; YAKMESH_ALLOW_MULTI=1 opts out for local dev.
    */
-  async _acquireHardwareLock() {
+  async _acquireHardwareLock(pidOverride = null) {
     if (process.env.YAKMESH_ALLOW_MULTI === '1') return;
     // Lock key = persistentId — seed-derived, identical for every
     // process on this hardware, invariant across code upgrades.
     // (node_id can't be used: it is AVOTH(hw_fp‖signing_key) and the
     // signing key rotates per build, so different builds would miss
     // each other's lock.)
-    const pid = this.identity?.getPersistentId?.();
+    if (this._hwLockPath) return; // already held — pre-identity acquisition or re-entry
+    const pid = pidOverride || this.identity?.getPersistentId?.();
     if (!pid || typeof pid !== 'string') {
       // No persistent identity → the node cannot claim anything anyway;
       // refuse rather than run an unidentifiable instance.
@@ -4792,6 +4812,25 @@ export class YakmeshNode {
     fsHardening.start(30000);
 
     this.fsHardening = fsHardening;
+
+    // REGENERATIVE SELF-HEAL — wire the identity subsystem's live-truth
+    // rewrite paths into the guardians' tamper response (2026-12-05).
+    // Detection is never suppressed: tamper events still emit, alert, and
+    // ride to SANGHA — but the file heals from the running node's own truth
+    // instead of storming alerts until the next restart. Rate-limited inside
+    // the guardian; a persistent writer surfaces as exhaust, not silence.
+    try {
+      if (this.identity?.machineSeed?._updateSeedFile) {
+        fsHardening.registerRegenerator('data/machine-seed.json',
+          () => this.identity.machineSeed._updateSeedFile());
+      }
+      if (this.identity?.repersistIdentity) {
+        fsHardening.registerRegenerator('data/node-key.json',
+          () => this.identity.repersistIdentity());
+      }
+    } catch (err) {
+      log.warn('regenerator wiring failed — guardians remain in alert-only mode', { error: err.message });
+    }
     log.info('✓ FS Hardening initialized', { guardians: fsHardening.getStatus().files.length });
 
     // ═══════════════════════════════════════════════════════════════════════

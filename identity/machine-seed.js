@@ -906,7 +906,7 @@ export class MachineSeed {
   _updateSeedFile() {
     if (!this.seed) {
       log.error('Cannot update seed file: seed not loaded');
-      return;
+      return false;
     }
 
     const encryptedSeed = encryptSeed(this.seed, this.dataDir);
@@ -930,6 +930,7 @@ export class MachineSeed {
     };
 
     this._writeSeedFile(seedFile);
+    return true;
   }
 
   /**

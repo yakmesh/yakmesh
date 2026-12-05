@@ -299,6 +299,40 @@ export class NodeIdentity {
   }
 
   /**
+   * Regenerative tamper response — rewrite node-key.json from live memory.
+   * The in-memory identity is the truth the node is running; the file is its
+   * public projection (secrets stripped — they never touch disk by design).
+   * Registered with the fs guardian at composition time; invoked when the
+   * file's content stops matching the baseline. Returns true when written.
+   */
+  repersistIdentity() {
+    if (!this.identity) {
+      log.error('repersistIdentity: no live identity — cannot regenerate');
+      return false;
+    }
+    const i = this.identity;
+    const toStore = {
+      nodeId: i.nodeId,
+      networkName: i.networkName,
+      verificationPhrase: i.verificationPhrase,
+      codebaseHash: i.codebaseHash,
+      name: i.name,
+      region: i.region,
+      publicKey: i.publicKey,
+      backupPublicKey: i.backupPublicKey,
+      algorithm: i.algorithm,
+      backupAlgorithm: i.backupAlgorithm,
+      nistLevel: i.nistLevel,
+      deterministic: i.deterministic,
+      createdAt: i.createdAt,
+      capabilities: i.capabilities,
+    };
+    this._writeKeyFile(toStore);
+    log.warn('⚕ node-key.json regenerated from live identity', { nodeId: i.nodeId?.slice(0, 24) });
+    return true;
+  }
+
+  /**
    * Write the identity file, tolerating read-only modes left by file guardians.
    * Guardians lock identity files to 0400 between restarts; restore write
    * permission before overwriting, then re-secure to 0600.
