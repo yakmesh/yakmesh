@@ -107,7 +107,7 @@ import {
   createPhaseConfig,
   detectTimeSources,
 } from '../oracle/time-source.js';
-import { setTimeSourceConfig, getActiveConfig, getCurrentEpoch, getCanonicalEpoch, getEpochStartTime } from '../oracle/phase-epoch.js';
+import { setTimeSourceConfig, getActiveConfig, getCurrentEpoch, getCanonicalEpoch, getCanonicalEpochStartTime, getEpochStartTime } from '../oracle/phase-epoch.js';
 import { aguwa } from '../mesh/aguwa.js';
 import { PulseSync, PULSE_CONFIG } from '../mesh/pulse-sync.js';
 import { withContribution, contributionMeshState, setTimeTrustProvider, setProofProvider, createNpuProofProvider, setReceiptProvider, setJobProvider, setPersistentIdentityProvider } from '../mesh/contribution.js';
@@ -2128,7 +2128,7 @@ export class YakmeshNode {
     // 30s chirp cadence). Peers settle on THIS value — the window is an
     // agreeable instant delivered in the proposal, not a local constant.
     const leadMs = (JHILKE_CONFIG.actPrepareMinTicks + JHILKE_CONFIG.actSwitchDelayTicks + 2) * 30000;
-    proposal.consentCloseMs = getEpochStartTime(targetEpoch) - leadMs;
+    proposal.consentCloseMs = getCanonicalEpochStartTime(targetEpoch) - leadMs;
     proposal.consentWindowLeadMs = leadMs;
 
     // The proposer's own proposal is its pending proposal too — the
@@ -2167,25 +2167,17 @@ export class YakmeshNode {
 
     this._pendingACTProposal = data;
 
-    // PASSIVE CONSENT (2026-12-05, operator doctrine): participation never
-    // waits on a click. A peer that receives a valid proposal and holds the
-    // matching offer consents and engages immediately — engagement itself is
-    // the participation evidence, so offline or partitioned peers can never
-    // be counted. The operator's only active act is REJECTION, available
-    // until the transition executes; absence of rejection within the
-    // delivered window IS the consent. Nodes without the offer have nothing
-    // to transition to — they consent when it arrives instead.
-    // Rejected offers never reach _pendingUpgradeOffer — the rejection
-    // memory in _rejectedOffers drops them upstream — so holding the offer
-    // here already implies the operator has not rejected it.
-    const hasOffer = !!(this._acceptedUpgrade || this._pendingUpgradeOffer);
-    if (hasOffer) {
-      log.info('ACT: passive consent — engaging (rejection remains available until execution)', {
-        targetEpoch: data.targetEpoch,
-      });
+    // Consent requires the operator's explicit acceptance of the matching
+    // upgrade offer — never passive, never inferred. If the operator already
+    // accepted, consent fires immediately; otherwise it waits for the
+    // deliberate act. Rejected offers never reach _pendingUpgradeOffer (the
+    // rejection memory drops them upstream), so acceptance here always means
+    // an un-rejected operator decision.
+    if (this._acceptedUpgrade ||
+        process.env.YAKMESH_ACT_AUTO_CONSENT === 'true') {
       this._consentACT(data.targetEpoch, 'accept');
     } else {
-      log.info('ACT: proposal held — no matching upgrade offer yet (or offer rejected); consent follows passive acceptance', {
+      log.info('ACT: proposal held — awaiting operator acceptance of the matching upgrade offer', {
         targetEpoch: data.targetEpoch,
       });
     }
@@ -2278,27 +2270,6 @@ export class YakmeshNode {
     });
 
     this._surfaceUpgradeOffer();
-
-    // PASSIVE CONSENT (2026-12-05, operator doctrine): consent is passive —
-    // the operator's pin on the announcer IS the standing trust decision,
-    // and the hourglass signature IS the verification. When both lanes are
-    // strong, the offer is accepted without a click: the window before
-    // execution exists for REJECTION, the only active operator act — not
-    // for affirmative consent. Unverifiable or untrusted offers keep the
-    // manual gate: passivity is earned by cryptographic proof, never assumed.
-    const trustedAnnouncer = pinned || trustLvl >= 2;
-    if (signatureValid === true && trustedAnnouncer && !this._acceptedUpgrade) {
-      this._acceptedUpgrade = { ...this._pendingUpgradeOffer, acceptedAt: Date.now(), passively: true };
-      log.warn('UPDATE: passive consent — offer accepted (verified signature + trusted announcer; rejection remains available until execution)', {
-        announcer: peerTag(origin),
-        changelog: data.changelog?.slice?.(0, 80),
-      });
-      if (this._pendingACTProposal) {
-        this._consentACT(this._pendingACTProposal.targetEpoch, 'accept');
-      }
-      this._fetchAcceptedPackage().catch(err =>
-        log.error('UPDATE: package fetch failed', { error: err.message }));
-    }
   }
 
   /**

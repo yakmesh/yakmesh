@@ -175,6 +175,20 @@ export function getCanonicalEpoch(timestamp = aguwa.now()) {
   return Math.floor(timestamp / (1000 * 60 * 60 * durationH));
 }
 
+/**
+ * Canonical epoch start timestamp (ms) — the ONLY correct arithmetic for
+ * values derived from canonical epochs. getEpochStartTime() uses the
+ * trust-scaled local clock (effective hours vary by time-source quality:
+ * gps=2h, ntp=6h, unsync=12h); mixing that scale with canonical epoch
+ * numbers produces timestamps decades off (live evidence 2026-12-05: a
+ * consent window derived this way landed in 1988 and aborted the round
+ * instantly). Coordination quantities are canonical or they are nothing.
+ */
+export function getCanonicalEpochStartTime(epoch) {
+  const durationH = EPOCH_HOURS_OVERRIDE ?? EPOCH_DURATION_HOURS;
+  return epoch * durationH * 60 * 60 * 1000;
+}
+
 export function getCurrentEpoch(timestamp = aguwa.now()) {
   const epochHours = getEffectiveEpochHours();
   // ms-precision: floor-nested hour division is identical math for
