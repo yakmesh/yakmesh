@@ -2038,7 +2038,9 @@ export class YakmeshNode {
       generation: witnessPayload.generation,
       epoch: witnessPayload.epoch,
       direction: witnessPayload.direction,
-      landedAt: witnessPayload.landedAt,
+      // ISO string per the artifact contract — marker.at is epoch-ms
+      // numeric, and the strict structure validation rightly refuses it.
+      landedAt: new Date(witnessPayload.landedAt).toISOString(),
       persistentId: witnessPayload.persistentId,
       nodeId: witnessPayload.nodeId,
     }, async (message) => {
@@ -2046,7 +2048,13 @@ export class YakmeshNode {
       return sig ? { signature: sig.signature, commitments: sig.commitments } : null;
     });
     const journalPath = join(import.meta.dirname, '..', 'data', 'trail-artifacts.jsonl');
-    appendFileSync(journalPath, JSON.stringify({ ...artifact, sealedAt: new Date().toISOString() }) + '\n');
+    // Journal the artifact exactly as sealed — the envelope is a strict
+    // document: any additional key is a KEY_SET_MISMATCH at verification
+    // (measured 2026-12-05 audit: a journal-time sealedAt wrapper key
+    // invalidated the first two live artifacts structurally). Timing
+    // provenance rides inside the document as landedAt; the journal's
+    // append order carries the rest.
+    appendFileSync(journalPath, JSON.stringify(artifact) + '\n');
     log.warn('BATTO: trail artifact sealed', {
       network: artifact.networkName, generation: artifact.generation,
       epoch: artifact.epoch, direction: artifact.direction,

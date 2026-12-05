@@ -157,6 +157,19 @@ export function validateTrailStructure(artifact) {
  *   cannot prove itself must not exist at all (no silent degradation)
  */
 export async function createTrailArtifact(fields, sign) {
+  // Fail fast on field-type violations BEFORE signing: the module doctrine
+  // is that a trail which cannot prove itself must not exist at all — and
+  // a defect sealed under a valid signature is permanent, since repairing
+  // the field would break the signature (measured live 2026-12-05: the
+  // first two production artifacts sealed landedAt as a number against the
+  // ISO-string contract — crypto-valid, structurally invalid forever).
+  const structure = validateTrailStructure({
+    ...canonicalTrailFields(fields),
+    signature: 'x', sigCommitments: {}, ypc27: 'x',
+  });
+  if (!structure.valid) {
+    throw new Error(`trail artifact: refusing to seal structurally invalid trail — ${structure.reason}`);
+  }
   const canonical = canonicalTrailPayload(fields);
   const sig = await sign(canonical);
   if (!sig?.signature || !sig?.commitments) {
