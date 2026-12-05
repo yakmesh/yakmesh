@@ -50,6 +50,7 @@ const PKG_VERSION = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'pac
 import * as accel from '../utils/accel.js';
 import { startPipeServer, getPipePath, upgradePipeAntiCheat, isPipeServerRunning } from '../utils/scheduler-pipe.js';
 import * as prahari from '../security/prahari.js';
+import { createTrailArtifact } from '../security/batto.js';
 import { registerGPSJitterWithPrahari } from '../security/sources/gps-jitter.js';
 import { registerMeshEntropyWithPrahari, wireCommitReveal } from '../security/prahari-mesh.js';
 import { wireAguwaWithPrahari } from '../security/prahari-aguwa.js';
@@ -1999,6 +2000,12 @@ export class YakmeshNode {
           networkId: payload.networkId,
         }));
       } catch (e) { log.warn('UPGRADE: witness record write failed', { error: e.message }); }
+      // BATTO — seal the trail artifact: the portable proof this node went
+      // here. Rides the witness latch, so exactly once per generation; a
+      // seal failure must never break the witness, but must never be silent
+      // either — the trail artifact is the returning peer's lifeline.
+      this._sealTrailArtifact(payload).catch(err =>
+        log.error('BATTO: trail artifact seal failed', { error: err.message, generation: payload.generation }));
     };
     if (this.mesh.peers?.size > 0) {
       setTimeout(fire, 5000);   // let gossip stabilize — same contract as ACT boot
@@ -2009,6 +2016,41 @@ export class YakmeshNode {
       };
       this.mesh.on('peer-registered', onFirstPeer);
     }
+  }
+
+  /**
+   * Seal a BATTO trail artifact for this transition — the portable
+   * networkName:BuildHash:Epoch:Seal proof that answers a stranded peer's
+   * "where did they go". Hourglass-signed (one signature per epoch IS the
+   * proof of when), YPC-27-enveloped under its own domain, journaled to
+   * data/trail-artifacts.jsonl — local provenance first; publication
+   * transport is a separate design decision.
+   */
+  async _sealTrailArtifact(witnessPayload) {
+    if (!witnessPayload?.networkName || !witnessPayload?.generation) return;
+    if (!await avothBridge.isAvailable()) {
+      log.warn('BATTO: pq-bridge unavailable — trail artifact deferred', { generation: witnessPayload.generation });
+      return;
+    }
+    const artifact = await createTrailArtifact({
+      networkName: witnessPayload.networkName,
+      buildHash: this.oracle?.selfHash || null,
+      generation: witnessPayload.generation,
+      epoch: witnessPayload.epoch,
+      direction: witnessPayload.direction,
+      landedAt: witnessPayload.landedAt,
+      persistentId: witnessPayload.persistentId,
+      nodeId: witnessPayload.nodeId,
+    }, async (message) => {
+      const sig = await avothBridge.hourglassSign(message);
+      return sig ? { signature: sig.signature, commitments: sig.commitments } : null;
+    });
+    const journalPath = join(import.meta.dirname, '..', 'data', 'trail-artifacts.jsonl');
+    appendFileSync(journalPath, JSON.stringify({ ...artifact, sealedAt: new Date().toISOString() }) + '\n');
+    log.warn('BATTO: trail artifact sealed', {
+      network: artifact.networkName, generation: artifact.generation,
+      epoch: artifact.epoch, direction: artifact.direction,
+    });
   }
 
   /**
