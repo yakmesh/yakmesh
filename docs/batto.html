@@ -702,7 +702,7 @@
         </div>
       </div>
       <p class="text-xl text-mountain-300 mb-4">Trail artifacts — the portable, verifiable record of where the network went, sealed so a stranger cannot forge a trail and a returning peer cannot be misdirected.</p>
-      <span class="inline-block text-xs theme-badge px-2 py-1 rounded mb-8"><span data-docver>v3.5.25</span></span>
+      <span class="inline-block text-xs theme-badge px-2 py-1 rounded mb-8"><span data-docver>v3.5.30</span></span>
 
       <div class="feature-box">
         <h2>The Trail: "We Went Here, At This Epoch, With This Build"</h2>
@@ -788,6 +788,31 @@
         </ol>
         <p class="text-mountain-300 mb-4">
           The journal is append-only provenance. Each line is one complete artifact — exactly as sealed, no wrapper keys. A node that has lived through five transitions holds five sealed documents, one per generation, verifiable offline against the commitments inside them.
+        </p>
+      </section>
+
+      <!-- Attestation -->
+      <section class="mb-12">
+        <h2 class="text-2xl font-bold mb-4" id="attestation">Attestation — Recording What the Mesh Agreed To</h2>
+        <p class="text-mountain-300 mb-4">
+          The trail began as a record of where a node had been. Attestation extends it to what the mesh <em>agreed to</em>. Until this layer existed, the machinery of agreement — the operator&rsquo;s consent, the quorum that armed a round — crossed the wire as signed witness traffic and evaporated with the process. The notary attended the signing but recorded only the moving-in. Two artifact families close that gap, and one enforcement gate makes them matter.
+        </p>
+        <div class="bg-mountain-800 rounded-xl p-6 border border-mountain-700 mb-4">
+          <h3 class="text-lg font-semibold mb-2 theme-accent"><code>upgrade:consent</code> — the sovereign act, crystallized</h3>
+          <p class="text-mountain-300 mb-3">
+            Sealed at the moment of operator acceptance. Binds the node identity, the target epoch, and the exact <code>packageSha256</code> consented to. There is no passive path to this artifact — it exists because an operator acted, or because the initiator proposed (proposing <em>is</em> the initiator&rsquo;s consent). Nothing else manufactures one.
+          </p>
+          <h3 class="text-lg font-semibold mb-2 theme-accent"><code>upgrade:round-armed</code> — the quorum, as it was</h3>
+          <p class="text-mountain-300">
+            Sealed when the round arms — the consenting peer set (canonically ordered), the delivered consent window, the target epoch, the package binding. The mesh&rsquo;s agreement becomes a recorded fact with witness coverage on every consenting node, not a coincidence of in-memory state machines.
+          </p>
+        </div>
+        <h3 class="text-lg font-semibold mb-2 theme-accent">The cold-boot gate — provenance enforced, not just recorded</h3>
+        <p class="text-mountain-300 mb-4">
+          Recording is half the doctrine; the other half is enforcement. Before the supervisor overlays staged upgrade bytes onto the tree, it reads the trail and verifies the staged package hash against the attested consent binding. A trojan dropped into staging during a power-off window cannot match that binding — and cannot forge it, because the signing keys are hardware-bound and the witnesses are other machines. The outcomes are exactly three, all loud: <em>verified</em> (the bytes carry operator provenance), <em>unattested</em> (legacy staging — warned, never silently trusted), or <em>refused</em> (a mismatch — the overlay dies before a single file is written). Cold boot stops being a trust gap and becomes a verification pass.
+        </p>
+        <p class="text-mountain-300 mb-4">
+          The same strictness applies as everywhere in the trail: exact key sets, canonical ordering, verification in cost order, failure with machine-readable reasons. Consent artifacts do not create consent — they record it. The operator remains the only authority over their own machine; attestation is how the mesh remembers that the authority was exercised.
         </p>
       </section>
 

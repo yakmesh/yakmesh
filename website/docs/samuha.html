@@ -659,6 +659,7 @@
       <li class="sidebar-section"><span>📘 Guides</span></li>
       <li><a href="index.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-home"/></svg> <span>Overview</span></a></li>
       <li><a href="getting-started.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>Getting Started</span></a></li>
+      <li><a href="upgrades.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>Mesh Upgrades</span></a></li>
       <li><a href="tutorials.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-book"/></svg> <span>Tutorials</span></a></li>
       <li><a href="gumba-tutorial.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-gumba"/></svg> <span>GUMBA Tutorial</span></a></li>
       <li class="sidebar-section"><span>🐃 Protocol Stack</span></li>
@@ -692,6 +693,7 @@
       <li><a href="tivra.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-tivra"/></svg> <span>TIVRA</span></a></li>
       <li><a href="prahari.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-prahari"/></svg> <span>PRAHARI</span></a></li>
       <li><a href="dharma.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-dharma"/></svg> <span>DHARMA</span></a></li>
+      <li><a href="batto.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-sherpa"/></svg> <span>BATTO</span></a></li>
       <li><a href="seva.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-seva"/></svg> <span>SEVA</span></a></li>
       <li><a href="darbar.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-darbar"/></svg> <span>DARBAR</span></a></li>
       <li><a href="docs-bundle.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-granth"/></svg> <span>GRANTH</span></a></li>
@@ -734,7 +736,7 @@
       </div>
       <p class="text-xl text-mountain-300 mb-4">Three-state peer admission with priority scoring, utilization-aware
         capacity gating, and graceful REDIRECT eviction.</p>
-      <span class="inline-block text-xs theme-badge px-2 py-1 rounded mb-8"><span data-docver>v3.5.18</span> &bull; Layer 17.5</span>
+      <span class="inline-block text-xs theme-badge px-2 py-1 rounded mb-8"><span data-docver>v3.5.30</span> &bull; Layer 17.5</span>
 
       <div class="feature-box">
         <h2>The Assembly That Governs Entry</h2>
@@ -974,15 +976,15 @@
           <a href="version-history.html" class="theme-accent text-sm font-normal ml-auto">full version history →</a>
         </h2>
         <div class="bg-mountain-800 rounded-xl p-6 border border-mountain-700">
-          <p class="text-mountain-300">Introduced in <span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.18</span></span> — Initial implementation: ternary ADMIT/HOLD/REDIRECT verdicts, composite priority formula (karma+hw+returning+mani), utilization-based capacity gating, lowest-priority eviction upgrade, burst detection, handshake concurrency limits.</p>
+          <p class="text-mountain-300">Introduced in <span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.30</span></span> — Initial implementation: ternary ADMIT/HOLD/REDIRECT verdicts, composite priority formula (karma+hw+returning+mani), utilization-based capacity gating, lowest-priority eviction upgrade, burst detection, handshake concurrency limits.</p>
           <ul class="space-y-1.5 text-mountain-300 mt-3">
-            <li><span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.18</span></span> — Completed the design: real HOLD queue (depth 10, 30s timeout, promote-on-slot-open with full re-verification), signed referral tokens on REDIRECT with referrer validation, <code>GET /api/samuha</code> and <code>GET /api/peers</code> surfaces, admission verdict + priority recorded per peer</li>
+            <li><span class="theme-badge px-2 py-1 rounded"><span data-docver>v3.5.30</span></span> — Completed the design: real HOLD queue (depth 10, 30s timeout, promote-on-slot-open with full re-verification), signed referral tokens on REDIRECT with referrer validation, <code>GET /api/samuha</code> and <code>GET /api/peers</code> surfaces, admission verdict + priority recorded per peer</li>
           </ul>
         </div>
       </section>
 
       <!-- Journey Navigation -->
-                                          <div class="border-t border-mountain-700 mt-12 pt-8">
+                                                            <div class="border-t border-mountain-700 mt-12 pt-8">
         <h2 class="text-xl font-bold mb-6">Continue the Journey</h2>
         <div class="flex flex-col sm:flex-row gap-4">
           <a href="karma.html" class="flex-1 block bg-mountain-800 border border-mountain-700 rounded-xl p-4 hover:border-theme-accent transition group">

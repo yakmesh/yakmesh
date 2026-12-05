@@ -1,3 +1,5 @@
+> **The canonical release record moved to the documentation site** — see `docs/version-history.html` (published at the YakMesh docs site) for verified releases after v3.5.17. This file is preserved for the earlier lineage. This file is preserved for the earlier lineage.
+
 ## [3.5.17] — 2026-12-02
 
 ### Added
