@@ -180,13 +180,15 @@ export class UpdateTransfer {
     for (let i = 0; i < encoded.slices.length; i++) {
       this.mesh.sendTo(requester, {
         type: MandalaMessageTypes.TME_SLICE,
-        // serialize() — the wire form the receiver assembles from
-        // (base64 data, hex hashes). Sending the raw TemporalSlice object
-        // instead JSON-inflates Buffers into byte arrays AND arrives
-        // unassemblable: the fetcher's Buffer.from(slice.data,'base64')
-        // contract only holds for the serialized form. The reconstruct
-        // path already sends serialize() — the flood now matches it.
-        slice: encoded.slices[i].serialize(),
+        // encode() already returns serialized wire-form slices
+        // (base64 data, hex hashes) — the form the receiver's
+        // Buffer.from(slice.data,'base64') contract assembles from.
+        // Calling .serialize() here threw TypeError on slice zero and
+        // killed the round-19 flood invisibly (measured live 2026-12-05:
+        // metadata lands, zero slices ever arrive). The reconstruct path
+        // serializes because stream.slices holds RAW TemporalSlice objects
+        // — the two stores differ by design.
+        slice: encoded.slices[i],
       }, { wire: 'lifeline' });
       if (i % 8 === 7) await new Promise(r => setImmediate(r));
     }
