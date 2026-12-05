@@ -50,7 +50,7 @@ const PKG_VERSION = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'pac
 import * as accel from '../utils/accel.js';
 import { startPipeServer, getPipePath, upgradePipeAntiCheat, isPipeServerRunning } from '../utils/scheduler-pipe.js';
 import * as prahari from '../security/prahari.js';
-import { createTrailArtifact } from '../security/batto.js';
+import { createTrailArtifact, createAttestationArtifact } from '../security/batto.js';
 import { registerGPSJitterWithPrahari } from '../security/sources/gps-jitter.js';
 import { registerMeshEntropyWithPrahari, wireCommitReveal } from '../security/prahari-mesh.js';
 import { wireAguwaWithPrahari } from '../security/prahari-aguwa.js';
@@ -1918,6 +1918,10 @@ export class YakmeshNode {
         // round-scoped: the tick re-emits states every 30s for gossip.
         if (stateData?.state === 'SWITCH' && this._actSwitchNoted !== stateData.targetEpoch) {
           this._actSwitchNoted = stateData.targetEpoch;
+          // ATTESTATION: the armed round itself is witnessed mesh fact —
+          // seal the quorum evidence into the trail.
+          this._sealRoundArmedArtifact(stateData.targetEpoch).catch(err =>
+            log.error('ATTEST: round-armed seal failed', { error: err.message, targetEpoch: stateData.targetEpoch }));
           yakosNotes.notifyACTState({
             state: 'ready',
             targetEpoch: stateData.targetEpoch,
@@ -2046,6 +2050,73 @@ export class YakmeshNode {
    * data/trail-artifacts.jsonl — local provenance first; publication
    * transport is a separate design decision.
    */
+  /**
+   * Seal the operator-consent attestation — the sovereign act crystallized.
+   * Binds packageSha256 of the accepted offer: cold-boot verification reads
+   * the trail and refuses staged bytes that do not match this binding.
+   */
+  async _sealConsentArtifact(targetEpoch) {
+    if (!await avothBridge.isAvailable()) {
+      log.warn('ATTEST: pq-bridge unavailable — consent attestation deferred', { targetEpoch });
+      return;
+    }
+    const offer = this._acceptedUpgrade || this._pendingUpgradeOffer || {};
+    if (!offer.packageSha256) {
+      log.warn('ATTEST: no package binding on the offer — consent attestation skipped', { targetEpoch });
+      return;
+    }
+    const artifact = await createAttestationArtifact('upgrade:consent', {
+      artifactType: 'upgrade:consent',
+      targetEpoch,
+      packageSha256: offer.packageSha256,
+      newCodeHash: offer.newCodeHash || '0'.repeat(64),
+      consentedAt: new Date().toISOString(),
+      persistentId: this.identity.getPersistentId?.() || null,
+      nodeId: this.identity.identity.nodeId,
+    }, async (message) => {
+      const sig = await avothBridge.hourglassSign(message);
+      return sig ? { signature: sig.signature, commitments: sig.commitments } : null;
+    });
+    try {
+      appendFileSync(join(import.meta.dirname, '..', 'data', 'trail-artifacts.jsonl'),
+        JSON.stringify(artifact) + '\n');
+      log.warn('ATTEST: operator consent sealed into trail', {
+        targetEpoch, binding: offer.packageSha256.slice(0, 16) + '…',
+      });
+    } catch (e) { log.error('ATTEST: trail journal append failed', { error: e.message }); }
+  }
+
+  /**
+   * Seal the round-armed attestation — the quorum evidence, recorded as what
+   * it was: which peers consented, the delivered window, the exact target.
+   */
+  async _sealRoundArmedArtifact(targetEpoch) {
+    if (!await avothBridge.isAvailable()) return;
+    const offer = this._acceptedUpgrade || this._pendingUpgradeOffer || {};
+    if (!offer.packageSha256) return;
+    const peers = [...(this.mesh?.jhilke?._actPeerStates?.keys() || [])];
+    const artifact = await createAttestationArtifact('upgrade:round-armed', {
+      artifactType: 'upgrade:round-armed',
+      targetEpoch,
+      packageSha256: offer.packageSha256,
+      consentingPeers: peers,
+      consentCloseMs: this._pendingACTProposal?.consentCloseMs ?? 0,
+      armedAt: new Date().toISOString(),
+      persistentId: this.identity.getPersistentId?.() || null,
+      nodeId: this.identity.identity.nodeId,
+    }, async (message) => {
+      const sig = await avothBridge.hourglassSign(message);
+      return sig ? { signature: sig.signature, commitments: sig.commitments } : null;
+    });
+    try {
+      appendFileSync(join(import.meta.dirname, '..', 'data', 'trail-artifacts.jsonl'),
+        JSON.stringify(artifact) + '\n');
+      log.warn('ATTEST: round-armed sealed into trail', {
+        targetEpoch, quorum: peers.length,
+      });
+    } catch (e) { log.error('ATTEST: trail journal append failed', { error: e.message }); }
+  }
+
   async _sealTrailArtifact(witnessPayload) {
     if (!witnessPayload?.networkName || !witnessPayload?.generation) return;
     if (!await avothBridge.isAvailable()) {
@@ -2402,6 +2473,16 @@ export class YakmeshNode {
     this.gossip.spreadRumor('act:consent', consent);
 
     log.info('ACT: Consent sent', { vote, targetEpoch });
+
+    // ATTESTATION (2026-12-05 design): the operator's accept is a witnessed
+    // sovereign act — it must be RECORDED as what it was, not evaporate with
+    // the process. Sealed here, journaled to the trail, verifiable at cold
+    // boot: the packageSha256 binding is what the power-off-window trojan
+    // cannot match and cannot forge.
+    if (vote === 'accept') {
+      this._sealConsentArtifact(targetEpoch).catch(err =>
+        log.error('ATTEST: consent seal failed', { error: err.message, targetEpoch }));
+    }
 
     // If accepted, start JHILKE state machine
     if (vote === 'accept' && this.mesh?.jhilke) {

@@ -209,6 +209,145 @@ export async function verifyTrailArtifact(artifact, verify) {
   return { valid: true, payload, sigEpoch: result.epoch ?? null };
 }
 
+// =============================================================================
+// ATTESTATION ARTIFACTS — witnessed operator acts, recorded as what they were
+// =============================================================================
+// The landing trail seals where the node HAS been. Attestation artifacts seal
+// what the mesh AGREED to: the operator's sovereign consent and the armed
+// round itself. Same doctrine, same envelope discipline — strict key sets,
+// canonical signing, fail-fast construction — discriminated by artifactType,
+// which rides inside the signed payload so it cannot be stripped or swapped.
+// The payoff is cold-boot truth: on restart the node verifies disk reality
+// against attested provenance — a trojan staged during the power-off window
+// cannot match the consent binding, and cannot forge the chain either,
+// because the signing keys are hardware-bound and the witnesses are other
+// machines.
+
+export const ATTESTATION_SCHEMAS = Object.freeze({
+  'upgrade:consent': Object.freeze([
+    'artifactType',    // discriminator — signed, unforgeable
+    'targetEpoch',     // canonical epoch of the round consented to
+    'packageSha256',   // THE binding — what the operator consented to, exactly
+    'newCodeHash',     // codebase hash of the accepted offer
+    'consentedAt',     // ISO timestamp of the operator's act
+    'persistentId',    // signer continuity identity
+    'nodeId',          // signer node id
+  ]),
+  'upgrade:round-armed': Object.freeze([
+    'artifactType',
+    'targetEpoch',
+    'packageSha256',
+    'consentingPeers', // sorted peer ids — the quorum evidence
+    'consentCloseMs',  // the delivered window, as agreed
+    'armedAt',         // ISO timestamp of quorum formation
+    'persistentId',
+    'nodeId',
+  ]),
+});
+
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})$/;
+
+function canonicalAttestationFields(type, fields) {
+  const schema = ATTESTATION_SCHEMAS[type];
+  const canon = {};
+  for (const key of schema) canon[key] = fields[key] ?? null;
+  return canon;
+}
+
+export function canonicalAttestationPayload(type, fields) {
+  return JSON.stringify(canonicalAttestationFields(type, fields));
+}
+
+/**
+ * Structural validation for attestation artifacts — same strictness doctrine
+ * as the landing trail: exact key set, correct types, ISO timestamps.
+ */
+export function validateAttestationStructure(artifact) {
+  if (!artifact || typeof artifact !== 'object' || Array.isArray(artifact)) {
+    return { valid: false, reason: 'NOT_AN_OBJECT' };
+  }
+  const type = artifact.artifactType;
+  const schema = ATTESTATION_SCHEMAS[type];
+  if (!schema) return { valid: false, reason: 'ARTIFACT_TYPE_UNKNOWN' };
+  const keys = Object.keys(artifact).sort();
+  const expected = [...schema, 'signature', 'sigCommitments', 'ypc27'].sort();
+  if (keys.length !== expected.length || !keys.every((k, i) => k === expected[i])) {
+    return { valid: false, reason: 'KEY_SET_MISMATCH' };
+  }
+  if (typeof artifact.targetEpoch !== 'number') return { valid: false, reason: 'TARGET_EPOCH_INVALID' };
+  if (typeof artifact.packageSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(artifact.packageSha256)) {
+    return { valid: false, reason: 'PACKAGE_SHA_INVALID' };
+  }
+  if (typeof artifact.persistentId !== 'string' || !artifact.persistentId) return { valid: false, reason: 'PERSISTENT_ID_INVALID' };
+  if (typeof artifact.nodeId !== 'string' || !artifact.nodeId) return { valid: false, reason: 'NODE_ID_INVALID' };
+  if (typeof artifact.signature !== 'string' || !artifact.signature) return { valid: false, reason: 'SIGNATURE_MISSING' };
+  if (!artifact.sigCommitments || typeof artifact.sigCommitments !== 'object') return { valid: false, reason: 'COMMITMENTS_MISSING' };
+  if (type === 'upgrade:consent') {
+    if (typeof artifact.newCodeHash !== 'string' || !/^[a-f0-9]{64}$/.test(artifact.newCodeHash)) {
+      return { valid: false, reason: 'CODE_HASH_INVALID' };
+    }
+    if (typeof artifact.consentedAt !== 'string' || !ISO_RE.test(artifact.consentedAt)) {
+      return { valid: false, reason: 'CONSENTED_AT_INVALID' };
+    }
+  }
+  if (type === 'upgrade:round-armed') {
+    if (!Array.isArray(artifact.consentingPeers) || !artifact.consentingPeers.every(p => typeof p === 'string')) {
+      return { valid: false, reason: 'CONSENTING_PEERS_INVALID' };
+    }
+    if (typeof artifact.consentCloseMs !== 'number') return { valid: false, reason: 'CONSENT_CLOSE_INVALID' };
+    if (typeof artifact.armedAt !== 'string' || !ISO_RE.test(artifact.armedAt)) {
+      return { valid: false, reason: 'ARMED_AT_INVALID' };
+    }
+  }
+  return { valid: true };
+}
+
+/**
+ * Seal an attestation artifact — same construction doctrine as the landing
+ * trail: refuse structurally invalid attestations BEFORE signing, since a
+ * defect under a valid signature is permanent.
+ */
+export async function createAttestationArtifact(type, fields, sign) {
+  if (!ATTESTATION_SCHEMAS[type]) {
+    throw new Error(`attestation artifact: unknown type ${type}`);
+  }
+  const canon = canonicalAttestationFields(type, fields);
+  // consentingPeers canonicalizes sorted — the quorum set is order-independent
+  if (Array.isArray(canon.consentingPeers)) canon.consentingPeers = [...canon.consentingPeers].sort();
+  const structure = validateAttestationStructure({
+    ...canon, signature: 'x', sigCommitments: {}, ypc27: 'x',
+  });
+  if (!structure.valid) {
+    throw new Error(`attestation artifact: refusing to seal structurally invalid attestation — ${structure.reason}`);
+  }
+  const canonical = JSON.stringify(canon);
+  const sig = await sign(canonical);
+  if (!sig?.signature || !sig?.commitments) {
+    throw new Error('attestation artifact: signer returned no signature/commitments — refusing unsigned attestation');
+  }
+  const envelope = {
+    ...canon,
+    signature: sig.signature,
+    sigCommitments: sig.commitments,
+  };
+  return wrapWithChecksum(envelope, PROTOCOL_DOMAIN.BATTO);
+}
+
+/**
+ * Verify an attestation artifact — cost order: structure, YPC-27, Hourglass.
+ */
+export async function verifyAttestationArtifact(artifact, verify) {
+  const structure = validateAttestationStructure(artifact);
+  if (!structure.valid) return { valid: false, reason: structure.reason };
+  const unwrapped = unwrapWithChecksum(artifact, PROTOCOL_DOMAIN.BATTO);
+  if (!unwrapped.valid) return { valid: false, reason: 'YPC27_INVALID' };
+  const canon = {};
+  for (const key of ATTESTATION_SCHEMAS[artifact.artifactType]) canon[key] = artifact[key] ?? null;
+  const verdict = await verify(JSON.stringify(canon), artifact.signature, artifact.sigCommitments);
+  if (!verdict?.valid) return { valid: false, reason: 'SIGNATURE_INVALID' };
+  return { valid: true, payload: canon, sigEpoch: verdict.epoch };
+}
+
 function canonicalTrailFields(fields) {
   const out = {};
   for (const key of BATTO_PAYLOAD_KEYS) out[key] = fields[key] ?? null;

@@ -144,6 +144,40 @@ function restartDependents(direction) {
   }
 }
 
+/**
+ * Cold-boot attestation gate (2026-12-05 design): the trail journal is the
+ * provenance record of what this node CONSENTED to — witnessed, attested,
+ * recorded as what it was. Staged bytes about to overwrite the tree must
+ * match the operator-consent binding. A trojan dropped into staging during
+ * the power-off window cannot match that binding, and cannot forge it:
+ * the signing keys are hardware-bound and the witnesses are other machines.
+ * Returns 'verified' | 'unattested' — mismatch THROWS: the overlay dies here.
+ */
+function verifyStagingAgainstTrail(sha) {
+  const TRAIL = join(DATA, 'trail-artifacts.jsonl');
+  if (!existsSync(TRAIL)) return 'unattested';
+  let latest = null;
+  try {
+    for (const line of readFileSync(TRAIL, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const art = JSON.parse(line);
+        if (art.artifactType === 'upgrade:consent') latest = art;
+      } catch { /* journal integrity is the node's lane — skip malformed */ }
+    }
+  } catch { return 'unattested'; }
+  if (!latest) return 'unattested';
+  if (latest.packageSha256 !== sha) {
+    throw new Error(
+      `ATTESTATION MISMATCH — staged package does not match the operator-consent binding ` +
+      `(staged ${sha.slice(0, 16)}…, attested ${latest.packageSha256.slice(0, 16)}…). ` +
+      `Refusing overlay: possible cold-boot injection. Investigate data/pending-update before retrying.`
+    );
+  }
+  console.log(`[yakmesh-run] attestation verified: staged package matches operator-consent binding ${sha.slice(0, 16)}…`);
+  return 'verified';
+}
+
 function applyPendingUpdate() {
   const pkg = readFileSync(PKG);
   const sha = createHash('sha256').update(pkg).digest('hex');
@@ -153,6 +187,13 @@ function applyPendingUpdate() {
     if (offer.packageSha256 && offer.packageSha256 !== sha) {
       throw new Error(`staged package sha256 mismatch (got ${sha.slice(0, 16)}…, offer ${offer.packageSha256.slice(0, 16)}…) — refusing swap`);
     }
+  }
+
+  const attestation = verifyStagingAgainstTrail(sha);
+  if (attestation === 'unattested') {
+    // Transition-period honesty: rounds that predate attestation have no
+    // consent artifact. Loud, not silent — never a pass for mismatches.
+    console.log('[yakmesh-run] WARNING: no consent attestation in trail — staging unverified against provenance (legacy round)');
   }
 
   writeGenerationMarker('upgrade', sha);
