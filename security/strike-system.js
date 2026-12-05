@@ -106,6 +106,7 @@ class StrikeEvent {
     this.timestamp = options.timestamp || Date.now();
     this.attestors = options.attestors || [];
     this.evidence = options.evidence || {};
+    this.persistentId = options.persistentId || null; // continuity identity — survives rotation
     this.verified = NEUTRAL;          // TRIBHUJ trit: starts NEUTRAL (pending)
   }
 
@@ -149,6 +150,7 @@ class StrikeEvent {
       timestamp: this.timestamp,
       attestors: this.attestors,
       evidence: this.evidence,
+      persistentId: this.persistentId,
       verified: this.verified,
       verifiedBy: this.verifiedBy,
       verifiedAt: this.verifiedAt,
@@ -163,6 +165,7 @@ class StrikeEvent {
       timestamp: json.timestamp,
       attestors: json.attestors,
       evidence: json.evidence,
+      persistentId: json.persistentId,
     });
     event.id = json.id;
     event.verified = json.verified;
@@ -183,6 +186,9 @@ class StrikeRecord {
     this.hardwareFingerprint = hardwareFingerprint;
     this.strikes = [];
     this.identityLineage = []; // All nodeIds this hardware has used
+    this.persistentIds = [];   // Continuity identities bound to this hardware —
+                               // the portable strike key: shedding one means
+                               // abandoning all accumulated KARMA and provenance
     this.createdAt = Date.now();
     this.lastUpdated = Date.now();
     this.probationStart = null;
@@ -292,6 +298,17 @@ class StrikeRecord {
   }
 
   /**
+   * Bind a continuity identity to this hardware
+   * @param {string} persistentId
+   */
+  trackPersistentId(persistentId) {
+    if (persistentId && !this.persistentIds.includes(persistentId)) {
+      this.persistentIds.push(persistentId);
+      this.lastUpdated = Date.now();
+    }
+  }
+
+  /**
    * Check if a node ID is in this hardware's lineage
    * @param {string} nodeId
    */
@@ -312,6 +329,7 @@ class StrikeRecord {
       hardwareFingerprint: this.hardwareFingerprint,
       strikes: this.strikes.map(s => s.toJSON()),
       identityLineage: this.identityLineage,
+      persistentIds: this.persistentIds,
       createdAt: this.createdAt,
       lastUpdated: this.lastUpdated,
       probationStart: this.probationStart,
@@ -326,6 +344,7 @@ class StrikeRecord {
     const record = new StrikeRecord(json.hardwareFingerprint);
     record.strikes = json.strikes.map(s => StrikeEvent.fromJSON(s));
     record.identityLineage = json.identityLineage || [];
+    record.persistentIds = json.persistentIds || [];
     record.createdAt = json.createdAt;
     record.lastUpdated = json.lastUpdated;
     record.probationStart = json.probationStart;
@@ -344,6 +363,10 @@ class StrikeRegistry {
     
     // Map: nodeId -> hardwareFingerprint (identity mapping)
     this.identityToHardware = new Map();
+    // Map: persistentId -> hardwareFingerprint (continuity-identity binding —
+    // the portable strike key ratified 2026-12-04: shedding a persistentId
+    // means abandoning all accumulated KARMA and provenance)
+    this.persistentToHardware = new Map();
     
     // Statistics
     this.stats = {
@@ -360,7 +383,7 @@ class StrikeRegistry {
    * @param {string} nodeId
    * @returns {StrikeRecord}
    */
-  registerIdentity(hardwareFingerprint, nodeId) {
+  registerIdentity(hardwareFingerprint, nodeId, persistentId = null) {
     // Get or create record
     let record = this.records.get(hardwareFingerprint);
     if (!record) {
@@ -371,6 +394,10 @@ class StrikeRegistry {
     // Track identity mapping
     record.trackIdentity(nodeId);
     this.identityToHardware.set(nodeId, hardwareFingerprint);
+    if (persistentId) {
+      record.trackPersistentId(persistentId);
+      this.persistentToHardware.set(persistentId, hardwareFingerprint);
+    }
 
     return record;
   }
@@ -407,6 +434,64 @@ class StrikeRegistry {
   }
 
   /**
+   * Get strike record for a continuity identity
+   * @param {string} persistentId
+   * @returns {StrikeRecord|null}
+   */
+  getRecordByPersistentId(persistentId) {
+    const fingerprint = this.persistentToHardware.get(persistentId);
+    if (!fingerprint) return null;
+    return this.getRecord(fingerprint);
+  }
+
+  /**
+   * Unified admission-time lookup — resolves a record by ANY identity the
+   * handshake can offer. Precedence order is deliberate: hardware first
+   * (unrotatable anchor), then persistentId (portable continuity), then
+   * nodeId (weakest, rotates freely). A banned identity must not pass
+   * because it presented only its cleanest credential.
+   * @param {Object} identity - { hardwareFingerprint?, nodeId?, persistentId? }
+   * @returns {Object} participation status + which credential matched
+   */
+  checkAdmission({ hardwareFingerprint, nodeId, persistentId } = {}) {
+    this.stats.lookups++;
+    let record = null;
+    let matchedBy = null;
+    if (hardwareFingerprint && this.records.has(hardwareFingerprint)) {
+      record = this.records.get(hardwareFingerprint);
+      matchedBy = 'hardwareFingerprint';
+    }
+    if (!record && persistentId) {
+      record = this.getRecordByPersistentId(persistentId);
+      if (record) matchedBy = 'persistentId';
+    }
+    if (!record && nodeId) {
+      record = this.getRecordByNodeId(nodeId);
+      if (record) matchedBy = 'nodeId';
+    }
+    if (!record) {
+      return {
+        canParticipate: true,
+        strikes: 0,
+        level: STRIKE_LEVELS.CLEAN,
+        trustMultiplier: 1.0,
+        matchedBy: null,
+        message: 'No record found - clean slate',
+      };
+    }
+    return {
+      canParticipate: record.canParticipate,
+      strikes: record.strikeCount,
+      level: record.level,
+      trustMultiplier: record.trustMultiplier,
+      isOnProbation: record.isOnProbation,
+      probationRemaining: record.getProbationRemaining(),
+      matchedBy,
+      message: record.consequences.description,
+    };
+  }
+
+  /**
    * Issue a strike against a hardware fingerprint
    * @param {Object} options
    * @param {string} options.hardwareFingerprint
@@ -417,7 +502,7 @@ class StrikeRegistry {
    * @returns {Object} Result with strike event and consequences
    */
   issueStrike(options) {
-    const { hardwareFingerprint, nodeId, reason, attestors, evidence } = options;
+    const { hardwareFingerprint, nodeId, reason, attestors, evidence, persistentId } = options;
 
     // Get or create record
     let record = this.records.get(hardwareFingerprint);
@@ -428,6 +513,10 @@ class StrikeRegistry {
 
     // Track the identity
     this.identityToHardware.set(nodeId, hardwareFingerprint);
+    if (persistentId) {
+      record.trackPersistentId(persistentId);
+      this.persistentToHardware.set(persistentId, hardwareFingerprint);
+    }
 
     // Check if already banned
     if (record.level === STRIKE_LEVELS.BANNED) {
@@ -446,6 +535,7 @@ class StrikeRegistry {
       reason,
       attestors,
       evidence,
+      persistentId,
     });
 
     // Add to record
@@ -637,6 +727,7 @@ class StrikeRegistry {
     return {
       records,
       identityMap: Object.fromEntries(this.identityToHardware),
+      persistentMap: Object.fromEntries(this.persistentToHardware),
       stats: this.stats,
       exportedAt: Date.now(),
     };
@@ -655,6 +746,11 @@ class StrikeRegistry {
     if (data.identityMap) {
       for (const [nodeId, fingerprint] of Object.entries(data.identityMap)) {
         this.identityToHardware.set(nodeId, fingerprint);
+      }
+    }
+    if (data.persistentMap) {
+      for (const [persistentId, fingerprint] of Object.entries(data.persistentMap)) {
+        this.persistentToHardware.set(persistentId, fingerprint);
       }
     }
 

@@ -226,6 +226,10 @@ export class MandalaNetwork {
 
     // KARMA trust model reference — set via setKarmaModel() from server/index.js
     this._karmaModel = null;
+    // Strike registry reference — set via setStrikeRegistry() from server/index.js.
+    // Banned hardware/persistent identities are refused at admission — a hard
+    // gate above capacity logic, because a banned peer is not a capacity decision.
+    this._strikeRegistry = null;
     this._burstStats = {
       totalBurstsDetected: 0,
       lastBurstAt: null,
@@ -1017,6 +1021,9 @@ export class MandalaNetwork {
   /** Set KARMA trust model reference for admission decisions */
   setKarmaModel(model) { this._karmaModel = model; }
 
+  /** Set strike registry reference for admission enforcement */
+  setStrikeRegistry(registry) { this._strikeRegistry = registry; }
+
   // ===== Private Methods =====
 
   _setupDefaultHandlers() {
@@ -1190,6 +1197,28 @@ export class MandalaNetwork {
           log.debug('SAMUHA referral rejected (unknown referrer, expired, or bad sig)', {
             peer: peerTag(nodeId), referrer: by ? peerTag(by) : 'none',
           });
+        }
+      }
+
+      // ── Strike enforcement — hard gate above capacity logic ──
+      // A banned peer is not a capacity decision: no utilization curve,
+      // no HOLD queue, no redirect courtesy. Resolution uses whatever the
+      // handshake offers — hardware first, then persistentId, then nodeId —
+      // so a banned identity cannot pass on its cleanest credential.
+      if (this._strikeRegistry) {
+        const standing = this._strikeRegistry.checkAdmission({
+          nodeId,
+          persistentId: msg.identity?.persistentId,
+          hardwareFingerprint: msg.capabilities?.hardwareFingerprint,
+        });
+        if (!standing.canParticipate) {
+          log.warn('Admission REFUSED — banned identity', {
+            peer: peerTag(nodeId),
+            matchedBy: standing.matchedBy,
+            strikes: standing.strikes,
+          });
+          try { ws.close(1000, 'banned'); } catch { }
+          return;
         }
       }
 

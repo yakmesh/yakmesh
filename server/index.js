@@ -223,6 +223,9 @@ import { MeshRevocation, AttestationAccountability, REVOCATION_REASONS } from '.
 import { DomainConsensusVerifier } from '../security/domain-consensus.js';
 import { TrustTierRegistry, TIME_SOURCE } from '../security/trust-tier.js';
 import { HardwareAttestation } from '../security/hardware-attestation.js';
+import { StrikeRegistry } from '../security/strike-system.js';
+import { DharmaModerator } from '../security/dharma-moderation.js';
+import { DharmaStrikeBridge } from '../security/dharma-strike-bridge.js';
 import { SybilGraphAnalyzer } from '../security/sybil-graph.js';
 import { SiliconParityManager } from '../security/silicon-parity.js';
 
@@ -1436,6 +1439,7 @@ export class YakmeshNode {
 
     // 5g. Initialize KARMA trust model (fed by SAKSHI)
     this._initKarma();
+    this._initStrikeEnforcement();
     this._initDomainConsensus();
     await this._initYakTun();
     await this._initSeva();
@@ -4397,6 +4401,64 @@ export class YakmeshNode {
     if (this.mesh) this.mesh.setKarmaModel(this.karmaModel);
   }
 
+  /**
+   * Strike enforcement — the reputational consequence layer.
+   * Instantiates the strike registry with disk persistence, hands it to the
+   * mesh for the admission hard-gate, and wires the DHARMA→STRIKE bridge so
+   * severe content violations become standing consequences. One-directional
+   * by design: actions flow into standing, never back into content judgment.
+   */
+  _initStrikeEnforcement() {
+    this.strikeRegistry = new StrikeRegistry();
+
+    // Restore persisted strikes — the audit trail is legal-defense-grade
+    // and must survive restarts. Mirror the KARMA load idiom.
+    const strikesPath = `${this.config?.node?.dataDir || './data'}/strikes.json`;
+    if (existsSync(strikesPath)) {
+      try {
+        this.strikeRegistry.import(JSON.parse(readFileSync(strikesPath, 'utf8')));
+        log.info(`⚖️ Strikes restored from ${strikesPath} (${this.strikeRegistry.records.size} records)`);
+      } catch (err) {
+        log.warn('⚖️ Strike registry restore failed — starting clean (non-fatal)', { err: err.message });
+      }
+    }
+    this._persistStrikes = () => {
+      try {
+        writeFileSync(strikesPath, JSON.stringify(this.strikeRegistry.export(), null, 2));
+      } catch (err) {
+        log.warn('⚖️ Strike persistence failed', { err: err.message });
+      }
+    };
+
+    // The mesh admission gate refuses banned identities at HELLO
+    if (this.mesh) this.mesh.setStrikeRegistry(this.strikeRegistry);
+
+    // DHARMA content moderation → strike consequences. Severe violations
+    // strike immediately; MEDIUM escalates on repetition; below that is
+    // operational, never reputational. Content itself is never persisted —
+    // the strike proves the act without distributing the harm.
+    this.dharmaModerator = new DharmaModerator(this.config?.dharma || {});
+    this.dharmaStrikeBridge = new DharmaStrikeBridge({
+      strikeRegistry: this.strikeRegistry,
+      onUnresolvable: (ev) => {
+        log.warn('⚖️ DHARMA violation with unresolvable identity — surfaced, no strike', {
+          categories: ev.categories,
+        });
+      },
+    });
+    this.dharmaModerator.on('violation', ({ result, context }) => {
+      const disposition = this.dharmaStrikeBridge.handleViolation(result, context);
+      if (disposition.strikeIssued) {
+        log.warn('⚖️ Strike issued for DHARMA violation', {
+          severity: disposition.severity,
+          level: disposition.level,
+        });
+        this._persistStrikes();
+      }
+    });
+    log.info('⚖️ Strike enforcement initialized (registry + DHARMA bridge + admission gate)');
+  }
+
   // =========================================================================
   // TERNARY HARMONIZATION — SST × YPC-27 × 162T × ML unification
   // =========================================================================
@@ -5350,7 +5412,7 @@ export class YakmeshNode {
   /**
    * Handle incoming KOMM WS messages from clients
    */
-  _handleKommWsMessage(msg, ws, secureSend) {
+  async _handleKommWsMessage(msg, ws, secureSend) {
     const { type, data } = msg;
 
     switch (type) {
@@ -5425,6 +5487,39 @@ export class YakmeshNode {
           timestamp: new Date().toISOString(),
           type: data.type || 'katha:text',
         };
+
+        // DHARMA content gate — severe harm is refused before it ever
+        // reaches the channel. The violation event inside checkContent
+        // already fed the strike bridge; what happens HERE is only the
+        // delivery decision. BLOCK never reaches the wire; FLAG rides
+        // marked for host review; WARN delivers with a warning to the
+        // sender. Content judgment is identity-blind — the strike layer
+        // is where standing consequences live, not here.
+        if (this.dharmaModerator && typeof sendData.content === 'string') {
+          const moderation = await this.dharmaModerator.checkContent(sendData.content, {
+            userId: sendData.userId,
+            nodeId: sendData.userId,  // chatters are mesh identities — there is no chat outside a node
+            roomId: sendData.channelId,
+          }).catch(() => null);
+          if (moderation && moderation.action === 'block') {
+            secureSend(ws, {
+              type: 'katha:error',
+              messageId: sendData.messageId,
+              error: 'Message rejected by content policy',
+            });
+            break;
+          }
+          if (moderation && moderation.action === 'flag') {
+            sendData.flagged = true;
+          }
+          if (moderation && moderation.action === 'warn') {
+            secureSend(ws, {
+              type: 'katha:warning',
+              messageId: sendData.messageId,
+              warning: 'Content warning: this message may violate community standards',
+            });
+          }
+        }
 
         // Store message (if kathaHub supports it)
         if (this.kathaHub?.send) {

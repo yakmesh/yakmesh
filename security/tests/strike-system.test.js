@@ -603,4 +603,102 @@ describe('Strike System', () => {
     });
   });
 
+  describe('persistentId — the portable strike key', () => {
+    let registry;
+    beforeEach(() => {
+      registry = new StrikeRegistry();
+    });
+    it('binds persistentId at issueStrike and resolves records by it', () => {
+      registry.issueStrike({
+        hardwareFingerprint: 'fp-1',
+        nodeId: 'node-1',
+        persistentId: 'persist-abc',
+        reason: 'Test',
+      });
+      const record = registry.getRecordByPersistentId('persist-abc');
+      expect(record).not.toBeNull();
+      expect(record.hardwareFingerprint).toBe('fp-1');
+      expect(record.persistentIds).toContain('persist-abc');
+    });
+
+    it('registerIdentity binds the continuity identity', () => {
+      registry.registerIdentity('fp-1', 'node-1', 'persist-abc');
+      expect(registry.persistentToHardware.get('persist-abc')).toBe('fp-1');
+      expect(registry.getRecord('fp-1').persistentIds).toContain('persist-abc');
+    });
+
+    it('persistentId survives the serialize roundtrip', () => {
+      registry.issueStrike({
+        hardwareFingerprint: 'fp-1',
+        nodeId: 'node-1',
+        persistentId: 'persist-abc',
+        reason: 'Test',
+        evidence: { source: 'dharma', severity: 'critical' },
+      });
+      const exported = registry.export();
+      const fresh = new StrikeRegistry();
+      fresh.import(exported);
+      const record = fresh.getRecordByPersistentId('persist-abc');
+      expect(record).not.toBeNull();
+      expect(record.strikes[0].persistentId).toBe('persist-abc');
+      expect(record.strikes[0].evidence.source).toBe('dharma');
+    });
+  });
+
+  describe('checkAdmission — unified identity resolution', () => {
+    let registry;
+    beforeEach(() => {
+      registry = new StrikeRegistry();
+    });
+    it('clean slate participates', () => {
+      const out = registry.checkAdmission({ persistentId: 'stranger' });
+      expect(out.canParticipate).toBe(true);
+      expect(out.matchedBy).toBeNull();
+    });
+
+    it('matches by persistentId when hardware is not offered', () => {
+      registry.issueStrike({
+        hardwareFingerprint: 'fp-1',
+        nodeId: 'node-1',
+        persistentId: 'persist-abc',
+        reason: 'Test',
+      });
+      const out = registry.checkAdmission({ persistentId: 'persist-abc' });
+      expect(out.matchedBy).toBe('persistentId');
+      expect(out.strikes).toBe(1);
+    });
+
+    it('banned hardware is refused even presenting only a rotated nodeId', () => {
+      for (let i = 0; i < 3; i++) {
+        registry.issueStrike({
+          hardwareFingerprint: 'fp-1',
+          nodeId: 'node-1',
+          persistentId: 'persist-abc',
+          reason: 'Severe',
+        });
+      }
+      expect(registry.getRecord('fp-1').level).toBe(STRIKE_LEVELS.BANNED);
+      // rotation attempt: new nodeId, same persistentId
+      const out = registry.checkAdmission({ nodeId: 'node-99', persistentId: 'persist-abc' });
+      expect(out.canParticipate).toBe(false);
+      expect(out.matchedBy).toBe('persistentId');
+    });
+
+    it('hardware precedence — a clean-looking persistentId cannot launder banned hardware', () => {
+      for (let i = 0; i < 3; i++) {
+        registry.issueStrike({
+          hardwareFingerprint: 'fp-1',
+          nodeId: 'node-1',
+          reason: 'Severe',
+        });
+      }
+      const out = registry.checkAdmission({
+        hardwareFingerprint: 'fp-1',
+        persistentId: 'never-seen-before',
+      });
+      expect(out.canParticipate).toBe(false);
+      expect(out.matchedBy).toBe('hardwareFingerprint');
+    });
+  });
+
 });
