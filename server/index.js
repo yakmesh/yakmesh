@@ -70,6 +70,7 @@ import { MeshNetwork } from '../mesh/network.js';
 import { YakTun } from '../mesh/tun.js';
 import { ReplicationEngine } from '../database/replication.js';
 import { GossipProtocol } from '../gossip/protocol.js';
+import { JHILKE_CONFIG } from '../mesh/jhilke.js';
 
 // Content store for public delivery
 import { ContentStore, createContentAPI } from '../content/index.js';
@@ -2101,6 +2102,21 @@ export class YakmeshNode {
     // Create proposal via GenesisNetworkV2
     const proposal = this.genesisNetwork.proposeACT(targetEpoch);
 
+    // Deterministic consent window — delivered, never assumed. The close is
+    // derived from quantities every peer computes identically: the target
+    // epoch's canonical start minus the lead the state machine needs
+    // (PREPARE minimum + SWITCH delay + two propagation-grace ticks at the
+    // 30s chirp cadence). Peers settle on THIS value — the window is an
+    // agreeable instant delivered in the proposal, not a local constant.
+    const leadMs = (JHILKE_CONFIG.actPrepareMinTicks + JHILKE_CONFIG.actSwitchDelayTicks + 2) * 30000;
+    proposal.consentCloseMs = getEpochStartTime(targetEpoch) - leadMs;
+    proposal.consentWindowLeadMs = leadMs;
+
+    // The proposer's own proposal is its pending proposal too — the
+    // self-consent path below threads the delivered window into beginACT
+    // through the same channel as every receiving peer.
+    this._pendingACTProposal = proposal;
+
     // Gossip the proposal
     this.gossip.spreadRumor('act:proposal', proposal);
 
@@ -2132,13 +2148,28 @@ export class YakmeshNode {
 
     this._pendingACTProposal = data;
 
-    // Auto-consent if the operator already accepted the matching offer,
-    // or if the env var is set (headless nodes)
-    if (this._acceptedUpgrade ||
-        process.env.YAKMESH_ACT_AUTO_CONSENT === 'true') {
+    // PASSIVE CONSENT (2026-12-05, operator doctrine): participation never
+    // waits on a click. A peer that receives a valid proposal and holds the
+    // matching offer consents and engages immediately — engagement itself is
+    // the participation evidence, so offline or partitioned peers can never
+    // be counted. The operator's only active act is REJECTION, available
+    // until the transition executes; absence of rejection within the
+    // delivered window IS the consent. Nodes without the offer have nothing
+    // to transition to — they consent when it arrives instead.
+    // Rejected offers never reach _pendingUpgradeOffer — the rejection
+    // memory in _rejectedOffers drops them upstream — so holding the offer
+    // here already implies the operator has not rejected it.
+    const hasOffer = !!(this._acceptedUpgrade || this._pendingUpgradeOffer);
+    if (hasOffer) {
+      log.info('ACT: passive consent — engaging (rejection remains available until execution)', {
+        targetEpoch: data.targetEpoch,
+      });
       this._consentACT(data.targetEpoch, 'accept');
+    } else {
+      log.info('ACT: proposal held — no matching upgrade offer yet (or offer rejected); consent follows passive acceptance', {
+        targetEpoch: data.targetEpoch,
+      });
     }
-    // Otherwise, the operator UI or API should call _consentACT()
   }
 
   /**
@@ -2228,6 +2259,27 @@ export class YakmeshNode {
     });
 
     this._surfaceUpgradeOffer();
+
+    // PASSIVE CONSENT (2026-12-05, operator doctrine): consent is passive —
+    // the operator's pin on the announcer IS the standing trust decision,
+    // and the hourglass signature IS the verification. When both lanes are
+    // strong, the offer is accepted without a click: the window before
+    // execution exists for REJECTION, the only active operator act — not
+    // for affirmative consent. Unverifiable or untrusted offers keep the
+    // manual gate: passivity is earned by cryptographic proof, never assumed.
+    const trustedAnnouncer = pinned || trustLvl >= 2;
+    if (signatureValid === true && trustedAnnouncer && !this._acceptedUpgrade) {
+      this._acceptedUpgrade = { ...this._pendingUpgradeOffer, acceptedAt: Date.now(), passively: true };
+      log.warn('UPDATE: passive consent — offer accepted (verified signature + trusted announcer; rejection remains available until execution)', {
+        announcer: peerTag(origin),
+        changelog: data.changelog?.slice?.(0, 80),
+      });
+      if (this._pendingACTProposal) {
+        this._consentACT(this._pendingACTProposal.targetEpoch, 'accept');
+      }
+      this._fetchAcceptedPackage().catch(err =>
+        log.error('UPDATE: package fetch failed', { error: err.message }));
+    }
   }
 
   /**
@@ -2364,7 +2416,12 @@ export class YakmeshNode {
     // If accepted, start JHILKE state machine
     if (vote === 'accept' && this.mesh?.jhilke) {
       const epochBuffer = aguwa.getACTEpochBuffer();
-      this.mesh.jhilke.beginACT(targetEpoch, epochBuffer);
+      // The delivered window rides into the state machine — peers settle on
+      // the same consent close, so the quorum decision is mesh-wide agreement
+      // rather than local assumption. Proposals predating window delivery
+      // degrade to the tick-count watchdog inside jhilke.
+      const consentCloseMs = this._pendingACTProposal?.consentCloseMs ?? null;
+      this.mesh.jhilke.beginACT(targetEpoch, epochBuffer, consentCloseMs);
     }
   }
 

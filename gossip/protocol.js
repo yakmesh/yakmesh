@@ -132,6 +132,47 @@ class BloomFilter {
     this.count = 0;
   }
 }
+/**
+ * ExactSeenSet — exact rumor dedup replacing the probabilistic bloom filter.
+ *
+ * The bloom filter's false-positive rate climbs continuously as it fills:
+ * at ~5000 entries (8h of ordinary mesh traffic) roughly HALF of all new
+ * rumors fail the has() check and drop as phantom duplicates — silently,
+ * at debug level. This killed ACT coordination rounds intermittently
+ * (round-22, 2026-12-05: proposal rumor died in transit, quorum impossible).
+ *
+ * Mesh scale does not need probabilistic dedup: even 50k message ids cost
+ * only a few MB. Exactness is the suite doctrine — dedup must never guess.
+ * Eviction of the oldest entry beyond capacity only affects re-propagation
+ * of genuinely ancient rumors, which TTL already bounds.
+ */
+class ExactSeenSet {
+  constructor(capacity = 50000) {
+    this.capacity = capacity;
+    this.entries = new Set(); // insertion-ordered — eviction uses iteration order
+    this.count = 0;
+  }
+  add(value) {
+    if (this.entries.has(value)) return;
+    if (this.entries.size >= this.capacity) {
+      const oldest = this.entries.values().next().value;
+      this.entries.delete(oldest);
+    }
+    this.entries.add(value);
+    this.count++;
+  }
+  has(value) {
+    return this.entries.has(value);
+  }
+  shouldReset() {
+    return false; // exact eviction — saturation impossible by construction
+  }
+  reset() {
+    this.entries.clear();
+  }
+}
+
+
 
 /**
  * MANTRA Protocol Manager
@@ -175,7 +216,7 @@ export class MantraProtocol extends EventEmitter {
     // drop our own outbound rumors (this happened to act:proposal in the field).
     this._localRumorIds = new Set();
     this._localRumorQueue = []; // FIFO for bounded eviction
-    this.seenMessages = new BloomFilter();
+    this.seenMessages = new ExactSeenSet();
     this.pendingRumors = new Map();  // messageId -> { rumor, attempts, targets }
     this._lastDiffServed = new Map(); // nodeId -> ts (anti-entropy serve cooldown)
 

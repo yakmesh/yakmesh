@@ -493,7 +493,7 @@ export class JhilkeCoordinator extends EventEmitter {
    * @param {number} targetEpoch - The AGUWA epoch at which to execute
    * @param {number} epochBufferN - Dynamic epoch buffer from propagation model (minimum 2)
    */
-  beginACT(targetEpoch, epochBufferN = 2) {
+  beginACT(targetEpoch, epochBufferN = 2, consentCloseMs = null) {
     if (this._actState) {
       log.warn('ACT: Already in progress, ignoring duplicate beginACT');
       return;
@@ -502,6 +502,11 @@ export class JhilkeCoordinator extends EventEmitter {
     this._actState = 'PREPARE';
     this._actTargetEpoch = targetEpoch;
     this._actEpochBuffer = epochBufferN;
+    // The consent window is DELIVERED in the proposal, deterministically
+    // derived — never a locally-assumed constant. Peers settle on the same
+    // close instant; the tick-count watchdog below is the degradation path
+    // for proposals that predate window delivery.
+    this._actConsentCloseMs = Number.isFinite(consentCloseMs) ? consentCloseMs : null;
     this._actPrepareTicks = 0;
     this._actPeerStates = new Map(); // peerId → 'PREPARE'|'READY'|'SWITCH'
     this._actTimer = setInterval(() => this._actTick(), JHILKE_CONFIG.chirpInterval);
@@ -581,7 +586,14 @@ export class JhilkeCoordinator extends EventEmitter {
         // Broadcast our READY state — waiting for peers
         this.emit('act:state', { state: 'READY', targetEpoch: this._actTargetEpoch });
         this._actReadyTicks = (this._actReadyTicks || 0) + 1;
-        if (this._actReadyTicks > JHILKE_CONFIG.actReadyTimeoutTicks) {
+        // Deterministic window: when the proposal delivered consentCloseMs,
+        // the quorum decision happens at that instant — every peer computes
+        // the same deadline, so the mesh agrees on when a round is dead.
+        if (this._actConsentCloseMs && Date.now() > this._actConsentCloseMs) {
+          this._abortACT(`consent window closed (delivered ${new Date(this._actConsentCloseMs).toISOString()}) — ${this._actPeerStates.size} consenting peer(s)`);
+          return;
+        }
+        if (!this._actConsentCloseMs && this._actReadyTicks > JHILKE_CONFIG.actReadyTimeoutTicks) {
           // The 2026-12-02 rehearsal stall: zero consenting peers meant
           // READY(0) forever — no timeout, no expiry, no abort, and the
           // one-shot proposer latch stayed consumed. A coordination round
