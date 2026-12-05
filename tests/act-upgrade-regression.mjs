@@ -120,5 +120,32 @@ console.log('\n[4] hostile manifest — incomplete list must not eat shipped fil
   rmSync(H, { recursive: true, force: true });
 }
 
+console.log('\n[5] runtime artifacts survive quarantine — the tree-generation.json regression');
+{
+  // Production 2026-12-04: the engine quarantined tree-generation.json on
+  // every overlay — the ACT phantom-guard's evidence chain never survived
+  // a single real swap — and ecosystem.config.json (per-host deployment
+  // config) was one upgrade away from the same. These are runtime artifacts,
+  // never codebase; the scan rules must classify them out.
+  const R = mkdtempSync(join(tmpdir(), 'act-runtime-'));
+  const rroot = join(R, 'install');
+  const rdata = join(rroot, 'data');
+  mkdirSync(rdata, { recursive: true });
+  writeFileSync(join(rroot, 'server-a.js'), '// v1\n');
+  writeFileSync(join(rroot, 'tree-generation.json'), JSON.stringify({ generation: 7, direction: 'upgrade', at: Date.now() }));
+  writeFileSync(join(rroot, 'ecosystem.config.json'), '{"apps":[{"name":"per-host"}]}');
+  writeFileSync(join(rdata, 'manifest.json'), JSON.stringify({ files: ['server-a.js'] }));
+  const zip = zipStore([
+    { name: 'server-a.js', data: Buffer.from('// v2\n') },
+    { name: 'data/manifest.json', data: Buffer.from(JSON.stringify({ files: ['server-a.js'] })) },
+  ]);
+  applyUpgradePackage(zipEntries(zip), { root: rroot, dataDir: rdata, log: () => {} });
+  check('tree-generation.json survives overlay', existsSync(join(rroot, 'tree-generation.json')));
+  check('tree-generation.json content intact', JSON.parse(readFileSync(join(rroot, 'tree-generation.json'), 'utf8')).generation === 7);
+  check('ecosystem.config.json survives overlay', existsSync(join(rroot, 'ecosystem.config.json')));
+  check('v2 applied alongside', readFileSync(join(rroot, 'server-a.js'), 'utf8').includes('v2'));
+  rmSync(R, { recursive: true, force: true });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

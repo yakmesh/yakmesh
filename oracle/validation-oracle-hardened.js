@@ -61,6 +61,7 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 // ACCEL: Hardware-accelerated crypto
 import { sha3_256, mlDsa65Verify } from '../utils/accel.js';
+import { walkCodebaseFiles } from './codebase-scan.js';
 import { readFileSync, readdirSync, statSync, renameSync, unlinkSync, mkdirSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join, basename } from 'path';
@@ -466,114 +467,19 @@ export class ValidationOracle {
   #walkDirectory(dir, results, baseDir = null) {
     if (!baseDir) baseDir = dir;
 
-    // Directories to EXCLUDE from hash (not part of codebase logic)
-    const EXCLUDE_DIRS = [
-      'node_modules',      // Dependencies (version-locked via package-lock.json)
-      '.git',              // Git metadata
-      '.github',           // CI/CD configs
-      'data',              // Runtime data
-      'database',          // User data
-      'logs',              // Runtime logs
-      'models',            // ONNX model binaries + manifest (not codebase logic)
-      '.vscode',           // Editor config
-      'coverage',          // Test coverage
-      'dist',              // Build output
-      'build',             // Build output
-      'tests',             // Test suites — not runtime code
-      'test-nodes',        // Test node configurations
-      'deploy-packages',   // Build system output + scripts
-      'deploy',            // Deploy configs (Caddyfile, systemd units)
-      'scripts',           // Dev/build scripts
-      'docs',              // Documentation
-      'website',           // Marketing site
-      'marketing',         // Marketing materials
-      'announcements',     // Discord/Telegram/X announcements
-      'assets',            // Static assets
-      'types',             // TypeScript definitions
-      'shortcuts',         // Shell shortcuts
-      'memory-bank',       // AI context docs
-      'yakbot',            // Separate bot package (own node_modules)
-      'hostinger',         // Hostinger-specific configs
-      'cli',               // CLI tool — not core runtime
-      'dashboard',         // Web dashboard UI assets
-      'templates',         // Template files
-      'examples',          // Example files
-      'archive',           // Legacy code archive — not runtime
-      'data.windows-side', // Old Windows-side runtime data (test keys, caches)
-      'CONFIDENTIAL',      // Internal research artifacts — never shipped
-      'copilot-memories',  // AI agent notes
-    ];
-
-    // File extensions that ARE part of the codebase
-    const SOURCE_EXTENSIONS = [
-      '.js', '.mjs', '.cjs',  // JavaScript
-      '.json',                 // Config (package.json matters!)
-      '.ts', '.tsx',          // TypeScript (if any)
-    ];
-
-    // Files to explicitly EXCLUDE
-    const EXCLUDE_FILES = [
-      'package-lock.json',    // Too volatile, deps locked by package.json
-      '.env',                 // Environment-specific
-      '.env.local',
-      'vitest.config.js',     // Test runner config
-      'knowledge-base.js',    // Dev knowledge base
-      'ecosystem.config.json',// Per-host pm2 env — deployment config, not codebase
-      'update-docs-nav.cjs',  // Dev script
-      'convert-tests.cjs',    // Dev utility
-      'tree-generation.json',  // Runtime mutation marker — per-machine state, never codebase
-    ];
-
-    // Filename prefix patterns to EXCLUDE (dev/test/audit scripts)
-    const EXCLUDE_PREFIXES = [
-      'test-',               // Test scripts (test-multinode.mjs, test-crypto.mjs, etc.)
-      'audit-',              // Audit scripts
-      'verify-',             // Verification scripts
-    ];
-
+    // Classification consumed from oracle/codebase-scan.js — THE canonical
+    // source of what-is-codebase. The upgrade engine's quarantine and the
+    // manifest generator walk the same rules; a drift here is a fingerprint
+    // fork or a quarantined deployment config, and it cannot happen again.
     try {
-      const entries = readdirSync(dir, { withFileTypes: true });
-
-      for (const entry of entries) {
-        const fullPath = join(dir, entry.name);
-        // ═══════════════════════════════════════════════════════════════════════
-        // CRITICAL: Normalize ALL paths to forward slashes for cross-platform
-        // consistency. Without this, Windows (\) and Linux (/) produce different
-        // hashes for identical codebases, causing network fragmentation.
-        // DO NOT CHANGE THIS LINE without understanding the consequences.
-        // ═══════════════════════════════════════════════════════════════════════
-        const relativePath = fullPath.replace(baseDir, '').replace(/^[/\\]/, '').replace(/\\/g, '/');
-
-        if (entry.isDirectory()) {
-          // Skip excluded directories
-          if (EXCLUDE_DIRS.includes(entry.name)) continue;
-          // Skip all data-* directories (test data, runtime state)
-          if (entry.name.startsWith('data-') || entry.name.startsWith('data_')) continue;
-          // Recurse into subdirectory
-          this.#walkDirectory(fullPath, results, baseDir);
-        } else if (entry.isFile()) {
-          // Skip excluded files
-          if (EXCLUDE_FILES.includes(entry.name)) continue;
-          // Skip test files (*.test.js, *.spec.js, etc.)
-          if (/\.(test|spec)\.(js|mjs|cjs)$/.test(entry.name)) continue;
-          // Skip dev/test/audit prefix scripts — ROOT-LEVEL ONLY. Inside
-          // hashed dirs every file is runtime code; a prefix match there
-          // (mesh/audit-duty.js) must stay in the hash or deployed trees
-          // silently diverge from source.
-          if (dir === baseDir && EXCLUDE_PREFIXES.some(p => entry.name.startsWith(p))) continue;
-
-          // Check extension
-          const ext = entry.name.slice(entry.name.lastIndexOf('.'));
-          if (!SOURCE_EXTENSIONS.includes(ext)) continue;
-
-          // Read and store file content
-          try {
-            const content = readFileSync(fullPath, 'utf-8');
-            results.push({ path: relativePath, content });
-          } catch (readErr) {
-            // Include read errors in hash (missing file = different hash)
-            results.push({ path: relativePath, content: `ERROR: ${readErr.message}` });
-          }
+      for (const { abs, rel } of walkCodebaseFiles(dir, baseDir)) {
+        // Read and store file content
+        try {
+          const content = readFileSync(abs, 'utf-8');
+          results.push({ path: rel, content });
+        } catch (readErr) {
+          // Include read errors in hash (missing file = different hash)
+          results.push({ path: rel, content: `ERROR: ${readErr.message}` });
         }
       }
     } catch (dirErr) {

@@ -24,22 +24,10 @@ import { inflateRawSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join, dirname, relative } from 'node:path';
+import { walkCodebaseFiles } from '../oracle/codebase-scan.js';
 
 export const EXCLUDE_DIRS = new Set(['data', 'node_modules', '.git', 'models']);
 
-const HASH_EXTS = new Set(['.js', '.mjs', '.cjs', '.json', '.ts', '.tsx']);
-const HASH_EXCLUDE_DIRS = new Set([
-  'node_modules', '.git', '.github', 'data', 'database', 'logs', 'models',
-  '.vscode', 'coverage', 'dist', 'build', 'tests', 'test-nodes',
-  'deploy-packages', 'deploy', 'scripts', 'docs', 'website', 'marketing',
-  'announcements', 'assets', 'types', 'shortcuts', 'memory-bank', 'yakbot',
-  'hostinger', 'cli', 'dashboard', 'templates', 'examples',
-]);
-const HASH_EXCLUDE_FILES = new Set([
-  'package-lock.json', '.env', '.env.local', 'vitest.config.js',
-  'knowledge-base.js', 'update-docs-nav.cjs', 'convert-tests.cjs',
-]);
-const HASH_EXCLUDE_PREFIXES = ['test-', 'audit-', 'verify-'];
 
 /**
  * Minimal ZIP reader — central directory only (deflate + stored).
@@ -195,25 +183,13 @@ export function* walk(dir, base = dir) {
 // different network (observed live: archive/security/tls-binding.js).
 // The package's data/manifest.json declares the exact hashed set;
 // matching disk to that set makes the fingerprint deterministic.
-// Scan rules mirror oracle/validation-oracle-hardened.js #walkDirectory —
-// keep in sync or quarantine and fingerprint will diverge.
+// Scan rules come from oracle/codebase-scan.js — THE canonical
+// classification source. The mirrored copy here drifted for a year:
+// it ate tree-generation.json on every overlay (killing the ACT
+// phantom-guard's evidence chain) and would have eaten
+// ecosystem.config.json — per-host deployment config — next.
 export function* hashableFiles(dir, base = dir) {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name);
-    const rel = relative(base, p).replace(/\\/g, '/');
-    if (e.isDirectory()) {
-      if (HASH_EXCLUDE_DIRS.has(e.name)) continue;
-      if (e.name.startsWith('data-') || e.name.startsWith('data_')) continue;
-      yield* hashableFiles(p, base);
-    } else {
-      if (HASH_EXCLUDE_FILES.has(e.name)) continue;
-      if (HASH_EXCLUDE_PREFIXES.some(x => e.name.startsWith(x))) continue;
-      if (/\.(test|spec)\.(js|mjs|cjs)$/.test(e.name)) continue;
-      const ext = e.name.slice(e.name.lastIndexOf('.'));
-      if (!HASH_EXTS.has(ext)) continue;
-      yield { abs: p, rel };
-    }
-  }
+  yield* walkCodebaseFiles(dir, base);
 }
 
 function quarantineLeftovers(root, dataDir, rollbackDir, log, writtenSet) {

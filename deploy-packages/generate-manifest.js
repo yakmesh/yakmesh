@@ -33,59 +33,18 @@ if (QUANTUM_WORDLIST.length !== 256) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// File walk — must mirror oracle/validation-oracle-hardened.js EXACTLY
+// File walk — consumed from oracle/codebase-scan.js, THE canonical
+// classification source. Never copy these rules locally again: a divergent
+// scan is a fingerprint fork (and once, an upgrade that quarantined the
+// deployment's own config files).
 // ─────────────────────────────────────────────────────────────────────────────
 
-const EXCLUDE_DIRS = [
-    'node_modules', '.git', '.github', 'data', 'database', 'logs', 'models',
-    '.vscode', 'coverage', 'dist', 'build', 'tests', 'test-nodes',
-    'deploy-packages', 'deploy', 'scripts', 'docs', 'website', 'marketing',
-    'announcements', 'assets', 'types', 'shortcuts', 'memory-bank', 'yakbot',
-    'hostinger', 'cli', 'dashboard', 'templates', 'examples',
-    'archive', 'data.windows-side', 'CONFIDENTIAL', 'copilot-memories',
-];
-
-const SOURCE_EXTENSIONS = ['.js', '.mjs', '.cjs', '.json', '.ts', '.tsx'];
-
-const EXCLUDE_FILES = [
-    'package-lock.json', '.env', '.env.local', 'vitest.config.js',
-    'knowledge-base.js', 'update-docs-nav.cjs', 'convert-tests.cjs',
-    'ecosystem.config.json',
-];
-
-const EXCLUDE_PREFIXES = ['test-', 'audit-', 'verify-'];
+import { walkCodebaseFiles } from '../oracle/codebase-scan.js';
 
 function walkDirectory(dir, results, baseDir) {
     if (!baseDir) baseDir = dir;
-    let entries;
-    try { entries = readdirSync(dir, { withFileTypes: true }); }
-    catch { return; }
-
-    for (const entry of entries) {
-        const fullPath = join(dir, entry.name);
-        // Strip baseDir ONLY as a path prefix — a bare .replace(baseDir,'')
-        // would eat the first matching substring anywhere (e.g. '.' eats the
-        // extension dot: claim-ledger.js -> claim-ledgerjs).
-        let relativePath = fullPath;
-        if (relativePath === baseDir) relativePath = '';
-        else if (relativePath.startsWith(baseDir + '/') || relativePath.startsWith(baseDir + '\\'))
-            relativePath = relativePath.slice(baseDir.length);
-        relativePath = relativePath.replace(/^[/\\]/, '').replace(/\\/g, '/');
-
-        if (entry.isDirectory()) {
-            if (EXCLUDE_DIRS.includes(entry.name)) continue;
-            if (entry.name.startsWith('data-') || entry.name.startsWith('data_')) continue;
-            walkDirectory(fullPath, results, baseDir);
-        } else if (entry.isFile()) {
-            if (EXCLUDE_FILES.includes(entry.name)) continue;
-            if (/\.(test|spec)\.(js|mjs|cjs)$/.test(entry.name)) continue;
-            // Root-level only — prefix-matched files inside hashed dirs are
-            // runtime modules (mesh/audit-duty.js), not dev scripts.
-            if (dir === baseDir && EXCLUDE_PREFIXES.some(p => entry.name.startsWith(p))) continue;
-            const ext = entry.name.slice(entry.name.lastIndexOf('.'));
-            if (!SOURCE_EXTENSIONS.includes(ext)) continue;
-            results.push(relativePath);
-        }
+    for (const { rel } of walkCodebaseFiles(dir, baseDir)) {
+        results.push(rel);
     }
 }
 
