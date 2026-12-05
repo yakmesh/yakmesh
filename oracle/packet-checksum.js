@@ -59,6 +59,7 @@ export const PROTOCOL_DOMAIN = Object.freeze({
   LAMA:    'YAKMESH.LAMA.v1',     // Consensus
   KARMA:   'YAKMESH.KARMA.v1',    // Reputation events
   MANI:    'YAKMESH.MANI.v1',     // Time sync
+  BATTO:   'YAKMESH.BATTO.v1',    // Network transition trail artifacts
 });
 
 // =============================================================================

@@ -148,6 +148,7 @@ class StrikeEvent {
       reason: this.reason,
       timestamp: this.timestamp,
       attestors: this.attestors,
+      evidence: this.evidence,
       verified: this.verified,
       verifiedBy: this.verifiedBy,
       verifiedAt: this.verifiedAt,
