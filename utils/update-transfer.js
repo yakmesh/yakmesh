@@ -167,16 +167,27 @@ export class UpdateTransfer {
       type: MandalaMessageTypes.TME_SLICE,
       metadata: { ...encoded.metadata, streamId },
       slice: null,
-    });
+    }, { wire: 'lifeline' });
 
     // FULL FLOW — consent is the authorization; no pacing, no rate limit.
     // setImmediate yields are cooperative event-loop hygiene only (zero
     // delay cost), keeping the node responsive while the flood dispatches.
+    // The lifeline wire is requested for the flood: bulk bytes belong on the
+    // direct kernel-TCP socket, not the userspace overlay — the overlay
+    // wedged under the round-17 flood (measured 2026-12-04: 903KB undrained
+    // receive queue, stale-socket replacement cycles, transfer death). When
+    // no lifeline is up, sendTo falls back to the primary wire unchanged.
     for (let i = 0; i < encoded.slices.length; i++) {
       this.mesh.sendTo(requester, {
         type: MandalaMessageTypes.TME_SLICE,
-        slice: encoded.slices[i],
-      });
+        // serialize() — the wire form the receiver assembles from
+        // (base64 data, hex hashes). Sending the raw TemporalSlice object
+        // instead JSON-inflates Buffers into byte arrays AND arrives
+        // unassemblable: the fetcher's Buffer.from(slice.data,'base64')
+        // contract only holds for the serialized form. The reconstruct
+        // path already sends serialize() — the flood now matches it.
+        slice: encoded.slices[i].serialize(),
+      }, { wire: 'lifeline' });
       if (i % 8 === 7) await new Promise(r => setImmediate(r));
     }
     jUpdate('serve dispatched', `to=${requester.slice(-8)} sha=${packageSha256.slice(0, 12)} slices=${encoded.slices.length}`);

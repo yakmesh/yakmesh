@@ -300,7 +300,7 @@ export function wireTmeTransport({ mesh, encoder, nodeId, log: externalLog }) {
         baseTimestamp: stream.baseTimestamp?.toString(),
       },
       slice: null,
-    });
+    }, { wire: 'lifeline' });
 
     // Send slices we hold. A request carrying `sequences` asks for
     // exactly those positions — targeted repair for bulk streams, where
@@ -314,7 +314,7 @@ export function wireTmeTransport({ mesh, encoder, nodeId, log: externalLog }) {
       mesh.sendTo(senderNodeId, {
         type: MandalaMessageTypes.TME_SLICE,
         slice: slice.serialize(),
-      });
+      }, { wire: 'lifeline' });
       sent++;
     }
 
