@@ -6,7 +6,7 @@
  * Regenerate with: npm run build:docs
  * Source: website/docs/
  * 
- * @generated 2026-12-06T20:52:03.444Z
+ * @generated 2026-12-06T21:35:37.712Z
  * @module embedded-docs/bundle
  */
 
@@ -25,7 +25,7 @@ export const BUNDLE_VERSION = '3.5.30';
 /**
  * Build timestamp (ISO 8601)
  */
-export const BUNDLE_BUILT_AT = '2026-12-06T20:52:03.444Z';
+export const BUNDLE_BUILT_AT = '2026-12-06T21:35:37.712Z';
 
 /**
  * Index of all files in the documentation bundle.
