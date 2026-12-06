@@ -87,7 +87,10 @@ async function sendToDiscord(message, options = {}) {
       };
     }
 
-    const response = await fetch(config.discordWebhook, {
+    // wait=true — Discord returns the created message so the id can be
+    // captured (needed for later edits, e.g. typo corrections)
+    const sep = config.discordWebhook.includes('?') ? '&' : '?';
+    const response = await fetch(`${config.discordWebhook}${sep}wait=true`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -98,8 +101,9 @@ async function sendToDiscord(message, options = {}) {
       throw new Error(`Discord API error: ${response.status} ${body}`);
     }
 
-    console.log('✅ Discord: Message sent');
-    return { success: true };
+    const data = await response.json().catch(() => ({}));
+    console.log('✅ Discord: Message sent', data.id ? `(message_id: ${data.id})` : '');
+    return { success: true, messageId: data.id };
   } catch (error) {
     console.error('❌ Discord:', error.message);
     return { success: false, error: error.message };
