@@ -2378,6 +2378,59 @@ export class YakmeshNode {
       return;
     }
 
+    // Supersession at the accept pipeline (operator doctrine 2026-12-06):
+    // when a new offer arrives from the SAME announcer, their previous round
+    // is dead by definition — the accept pipeline must know this, not wait
+    // for the state machine to discover it at consent time. Three stale
+    // artifacts die here, exactly keyed to the superseded round only:
+    //   1. the pending offer — the newer offer replaces it below;
+    //   2. the live acceptance binding — consent is round-bound, so an
+    //      acceptance of the dead round must never fire for any other round;
+    //      sovereignty note: consent does NOT transfer to the new offer —
+    //      the operator deliberately re-acts on its own note;
+    //   3. the in-flight ACT round — if the state machine is occupied by
+    //      this announcer's earlier round, it is abandoned now, not when
+    //      the next beginACT collides with it.
+    // Same-key re-gossips are duplicates, not supersessions — nothing resets.
+    const newKey = data.packageHash || data.newCodeHash || data.changelog;
+    const pendingKey = this._pendingUpgradeOffer
+      ? (this._pendingUpgradeOffer.packageHash || this._pendingUpgradeOffer.newCodeHash || this._pendingUpgradeOffer.changelog)
+      : null;
+    const acceptedKey = this._acceptedUpgrade
+      ? (this._acceptedUpgrade.packageHash || this._acceptedUpgrade.newCodeHash || this._acceptedUpgrade.changelog)
+      : null;
+    // Guard shape: a re-gossiped duplicate of the live round's own offer
+    // (same key) is never a supersession — otherwise the 90s re-gossip
+    // cadence would reset the in-flight round every cycle. Supersession
+    // requires the new key to DIFFER from the artifact it replaces.
+    const sameAsPending = pendingKey !== null && pendingKey === newKey;
+    const sameAsAccepted = acceptedKey !== null && acceptedKey === newKey;
+    const jlive = this.mesh?.jhilke;
+    const actFromSameProposer = !!(jlive?._actState
+      && this._proposalOrigins?.get(jlive._actTargetEpoch) === origin);
+    const sameAsActiveRound = !!(jlive?._actPackageHash && jlive._actPackageHash === newKey);
+    const isSupersession = !!newKey && !sameAsPending && !sameAsAccepted && !sameAsActiveRound
+      && ((pendingKey !== null && this._pendingUpgradeOffer?.announcer === origin)
+        || (acceptedKey !== null && this._acceptedUpgrade?.announcer === origin)
+        || actFromSameProposer);
+    if (isSupersession) {
+      if (!sameAsPending && pendingKey !== null && this._pendingUpgradeOffer?.announcer === origin) {
+        log.warn('UPDATE: pending offer superseded by newer offer from same announcer', {
+          proposer: peerTag(origin),
+        });
+        this._pendingUpgradeOffer = null;
+      }
+      if (!sameAsAccepted && acceptedKey !== null && this._acceptedUpgrade?.announcer === origin) {
+        log.warn('UPDATE: acceptance of superseded round disregarded — operator re-consents on the live round', {
+          proposer: peerTag(origin),
+        });
+        this._acceptedUpgrade = null;
+      }
+      if (actFromSameProposer) {
+        jlive.abandonACT(`superseded by newer offer from ${peerTag(origin)}`);
+      }
+    }
+
     this._pendingUpgradeOffer = {
       ...data,
       announcer: origin,
