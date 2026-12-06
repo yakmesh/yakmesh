@@ -53,14 +53,38 @@ jobs:
 
   deploy-website:
     runs-on: ubuntu-latest
-    needs: deploy
-    if: github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Deploy website to yakmesh.dev
+      # Surgical surface: docs/, assets/, root html + icons ONLY.
+      # The docroot carries operational infrastructure (deploy-packages, dist,
+      # dl, forge, mesh, models, logs) — nothing outside this set may be touched,
+      # and nothing is ever deleted outside docs/ and assets/ themselves.
+      - name: Pack website surface
+        run: |
+          cd website
+          tar czf ../site-deploy.tgz \
+            docs assets \
+            index.html philosophy.html pricing.html \
+            favicon.ico favicon.svg icon.svg apple-touch-icon.png cache-rules.txt \
+            2>/dev/null || tar czf ../site-deploy.tgz docs assets index.html
+          ls -la ../site-deploy.tgz
+
+      - name: Stage ssh key
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "${{ secrets.HOSTINGER_SSH_KEY }}" > ~/.ssh/hostinger_key
+          chmod 600 ~/.ssh/hostinger_key
+
+      - name: Upload package
+        run: |
+          scp -i ~/.ssh/hostinger_key -P 65002 \
+            -o StrictHostKeyChecking=accept-new \
+            site-deploy.tgz u170268362@156.67.75.34:~/site-deploy.tgz
+
+      - name: Atomic swap on host
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: 156.67.75.34
@@ -68,4 +92,40 @@ jobs:
           username: u170268362
           key: ${{ secrets.HOSTINGER_SSH_KEY }}
           script: |
-            echo "Website deployment requires manual SCP - see README"
+            set -e
+            cd ~/domains/yakmesh.dev/public_html
+
+            # Extract to staging — never in-place
+            rm -rf .deploy-stage && mkdir .deploy-stage
+            tar xzf ~/site-deploy.tgz -C .deploy-stage
+            rm ~/site-deploy.tgz
+
+            # Dated backup of the current docs (one per day, cheap insurance)
+            [ -d docs ] && cp -r docs ~/docs-backup-$(date +%Y%m%d) 2>/dev/null || true
+
+            # Atomic-ish swap: old tree stays recoverable as docs.old
+            rm -rf docs.old
+            if [ -d docs ]; then mv docs docs.old; fi
+            mv .deploy-stage/docs docs
+
+            # assets: overlay-copy (never delete — other surfaces may reference)
+            mkdir -p assets
+            cp -r .deploy-stage/assets/. assets/ 2>/dev/null || true
+
+            # root pages + icons — overwrite only what shipped
+            for f in index.html philosophy.html pricing.html favicon.ico favicon.svg icon.svg apple-touch-icon.png cache-rules.txt; do
+              [ -f ".deploy-stage/$f" ] && cp ".deploy-stage/$f" "$f"
+            done
+
+            rm -rf .deploy-stage
+            echo "SWAP COMPLETE — $(ls docs/*.html | wc -l) docs pages live"
+
+      - name: Verify live site
+        run: |
+          sleep 3
+          for page in docs/version-history.html docs/sarai.html index.html; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "https://yakmesh.dev/$page")
+            echo "$page -> $code"
+            [ "$code" = "200" ] || exit 1
+          done
+          echo "✅ Website deploy verified live"
