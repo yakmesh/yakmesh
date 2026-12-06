@@ -2277,8 +2277,10 @@ export class YakmeshNode {
     // deliberate act. Rejected offers never reach _pendingUpgradeOffer (the
     // rejection memory drops them upstream), so acceptance here always means
     // an un-rejected operator decision.
-    if (this._acceptedUpgrade ||
-        process.env.YAKMESH_ACT_AUTO_CONSENT === 'true') {
+    // Sovereignty invariant (2026-12-06): the YAKMESH_ACT_AUTO_CONSENT env
+    // path is deliberately GONE — scripted consent is not consent. Only a
+    // prior operator acceptance of the matching offer consents here.
+    if (this._acceptedUpgrade) {
       this._consentACT(data.targetEpoch, 'accept');
     } else {
       log.info('ACT: proposal held — awaiting operator acceptance of the matching upgrade offer', {
@@ -2364,6 +2366,9 @@ export class YakmeshNode {
     // reject is terminal, not a snooze. (Abstain, by contrast, keeps the
     // door open deliberately.)
     const offerKey = data.packageHash || data.newCodeHash || data.changelog;
+    if (offerKey && this._acceptedOffers?.has(offerKey)) {
+      return; // already consented — terminal, not a re-prompt
+    }
     if (offerKey && this._rejectedOffers?.has(offerKey)) {
       log.info('UPDATE: offer already rejected by operator — not re-surfacing', {
         proposer: peerTag(origin),
@@ -2434,43 +2439,17 @@ export class YakmeshNode {
       apiPort: this.config.network?.httpPort || 3080,
     }).catch(() => { });
 
-    if (!process.stdin.isTTY) {
-      process.stdout.write('Accept via: curl -X POST http://localhost:3080/api/update/accept  |  decline: /api/update/decline\n');
-      return;
+    {
+      const key = offer.packageHash || offer.newCodeHash || '';
+      // Sovereignty invariant (2026-12-06): the stdin reader is deliberately
+      // GONE — a pipe is not a person. Consent exists only as a round-bound
+      // POST: the clickable note carries the key, and a hand-typed curl must
+      // carry it too — the actor proves they know WHAT they consent to.
+      process.stdout.write(
+        `Accept via: curl -X POST -H 'Content-Type: application/json' ` +
+        `-d '{"offerKey":"${key}"}' http://localhost:3080/api/update/accept\n` +
+        `         (decline: /api/update/decline — same key)\n`);
     }
-    if (this._upgradeStdinArmed) return;
-    this._upgradeStdinArmed = true;
-    const rl = readline.createInterface({ input: process.stdin, terminal: false });
-    rl.on('line', (line) => {
-      const answer = line.trim().toLowerCase();
-      if (!this._pendingUpgradeOffer || !['y', 'yes', 'a', 'abstain', 'n', 'no'].includes(answer)) return;
-      if (answer[0] === 'y') {
-        this._acceptedUpgrade = { ...this._pendingUpgradeOffer, acceptedAt: Date.now() };
-        log.warn('UPDATE: operator accepted offer (console)', {
-          announcer: peerTag(this._acceptedUpgrade.announcer),
-        });
-        if (this._pendingACTProposal) {
-          this._consentACT(this._pendingACTProposal.targetEpoch, 'accept');
-        }
-        this._fetchAcceptedPackage().catch(err =>
-          log.error('UPDATE: package fetch failed', { error: err.message }));
-        process.stdout.write('Update accepted — fetching package.\n');
-      } else if (answer[0] === 'a') {
-        this._abstainedUpgrade = { ...this._pendingUpgradeOffer, abstainedAt: Date.now() };
-        if (this._pendingACTProposal) {
-          this._consentACT(this._pendingACTProposal.targetEpoch, 'abstain');
-        }
-        process.stdout.write('Abstained — offer remains open.\n');
-      } else {
-        this._pendingUpgradeOffer = null;
-        this._acceptedUpgrade = null;
-        this._abstainedUpgrade = null;
-        if (this._pendingACTProposal) {
-          this._consentACT(this._pendingACTProposal.targetEpoch, 'reject');
-        }
-        process.stdout.write('Update rejected.\n');
-      }
-    });
   }
 
   /**
@@ -6644,7 +6623,6 @@ export class YakmeshNode {
         stagedPackage,
         supervised: process.env.YAKMESH_SUPERVISED === '1',
         trustedAnnouncers: this.config.updates?.trustedAnnouncers || [],
-        autoConsent: process.env.YAKMESH_ACT_AUTO_CONSENT === 'true',
         // Witnessed peer landings — signed same-files proof objects,
         // journaled verbatim in data/upgrade-witnesses.jsonl.
         landedPeers: this._landedPeers
@@ -6784,7 +6762,24 @@ export class YakmeshNode {
       if (!this._pendingUpgradeOffer) {
         return res.status(404).json({ error: 'no pending offer' });
       }
+      // Round-bound consent: the POST must carry the pending offer's own key —
+      // anything else is a stale note, a blind script, or a confused operator,
+      // and the refusal is loud rather than the consent silent.
+      const pendingKey = this._pendingUpgradeOffer.packageHash
+        || this._pendingUpgradeOffer.newCodeHash || this._pendingUpgradeOffer.changelog;
+      if (!req.body?.offerKey || req.body.offerKey !== pendingKey) {
+        log.warn('UPDATE: acceptance REFUSED — key does not bind the pending offer', {
+          got: String(req.body?.offerKey || 'none').slice(0, 16),
+        });
+        return res.status(409).json({ error: 'offerKey missing or does not match the pending offer' });
+      }
       this._acceptedUpgrade = { ...this._pendingUpgradeOffer, acceptedAt: Date.now() };
+      // Acceptance is terminal, exactly like rejection: the offer is consumed
+      // and re-gossiped duplicates never re-surface or re-consent (round-32:
+      // a second acceptance logged 5 minutes after the first because the
+      // offer re-armed under the operator's later click).
+      (this._acceptedOffers ??= new Set()).add(pendingKey);
+      this._pendingUpgradeOffer = null;
       log.warn('UPDATE: operator accepted offer', {
         announcer: peerTag(this._acceptedUpgrade.announcer),
       });

@@ -255,9 +255,13 @@ export async function notifyUpgradeOffer(offer, { apiPort = 3080 } = {}) {
     expire_ms: OFFER_EXPIRE_MS,
     actions: ['accept', 'Accept upgrade', 'abstain', 'Abstain — decide later', 'reject', 'Reject'],
     exec: {
-      accept: `curl -sS -X POST http://127.0.0.1:${port}/api/update/accept >/dev/null`,
-      abstain: `curl -sS -X POST http://127.0.0.1:${port}/api/update/abstain >/dev/null`,
-      reject: `curl -sS -X POST http://127.0.0.1:${port}/api/update/reject >/dev/null`,
+      // Round-bound consent (2026-12-06 sovereignty invariant): the action
+      // carries the offer's identity key. A stale note — and the bay
+      // survives node restarts — posts a dead key and is REFUSED loudly
+      // instead of consenting to whatever happens to be pending.
+      accept: `curl -sS -X POST -H 'Content-Type: application/json' -d '{"offerKey":"${key}"}' http://127.0.0.1:${port}/api/update/accept >/dev/null`,
+      abstain: `curl -sS -X POST -H 'Content-Type: application/json' -d '{"offerKey":"${key}"}' http://127.0.0.1:${port}/api/update/abstain >/dev/null`,
+      reject: `curl -sS -X POST -H 'Content-Type: application/json' -d '{"offerKey":"${key}"}' http://127.0.0.1:${port}/api/update/reject >/dev/null`,
     },
   });
   const ok = _ackOk(ack);
