@@ -2226,6 +2226,14 @@ export class YakmeshNode {
     }
     proposal.consentCloseMs = consentCloseMs;
     proposal.consentWindowLeadMs = leadMs;
+    // The round's package binding rides the proposal too — the transfer gate
+    // keys on it (round-31 live proof: without this field the wiring read
+    // undefined, every round degraded to package-free, and PREPARE sailed
+    // past an incomplete transfer). Sourced from the announcer's own signed
+    // offer — the same object peers verify independently, so the binding is
+    // consistent mesh-wide by construction.
+    proposal.packageHash = this._announcedOffer?.packageHash
+      ?? this._acceptedUpgrade?.packageHash ?? null;
 
     // The proposer's own proposal is its pending proposal too — the
     // self-consent path below threads the delivered window into beginACT
@@ -2553,12 +2561,17 @@ export class YakmeshNode {
       const roundPackageHash = this._pendingACTProposal?.packageHash ?? null;
       const transferComplete = () => {
         if (!roundPackageHash) return true;
+        // Byte truth, not metadata truth (round-31: offer.json exists from
+        // the first slice — existence checks pass vacuously mid-transfer).
+        // The declaration of completion IS the bytes: the staged zip hashes
+        // to the round's binding only when every slice has landed and the
+        // transfer machinery's own sha3 verification has passed — a partial
+        // file hashes wrong, which fails safe (the gate holds). ~100ms per
+        // tick for a release-size package, only during PREPARE.
         try {
           const stagedZip = join(import.meta.dirname, '..', 'data', 'pending-update', 'package.zip');
-          const offerPath = join(import.meta.dirname, '..', 'data', 'pending-update', 'offer.json');
-          if (!existsSync(stagedZip) || !existsSync(offerPath)) return false;
-          const offer = JSON.parse(readFileSync(offerPath, 'utf8'));
-          return offer.packageHash === roundPackageHash;
+          if (!existsSync(stagedZip)) return false;
+          return crypto.createHash('sha3-256').update(readFileSync(stagedZip)).digest('hex') === roundPackageHash;
         } catch { return false; }
       };
       this.mesh.jhilke.beginACT(targetEpoch, epochBuffer, consentCloseMs, {
