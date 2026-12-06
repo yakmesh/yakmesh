@@ -29,7 +29,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import tls from 'node:tls';
 import net from 'node:net';
@@ -268,13 +268,28 @@ export class GateMitm {
   async ca() {
     if (this._ca) return this._ca;
     const keyPath = join(DIR, 'ca.key'), crtPath = join(DIR, 'ca.crt');
+    const algPath = join(DIR, 'ca.alg');
+    const legacy = existsSync(crtPath) &&
+      (!existsSync(algPath) || readFileSync(algPath, 'utf8').trim() !== 'ecdsa-p384');
+    if (legacy) {
+      // rotate off RSA: the CA is a local trust anchor — reinstall ca.crt
+      // in any trust store that pinned the old one. Minted leaves die with it.
+      log.warn('gate CA rotated RSA → ECDSA P-384 — reinstall ca.crt in trust stores');
+      for (const f of ['ca.key', 'ca.crt', 'ca.srl']) {
+        try { rmSync(join(DIR, f), { force: true }); } catch {}
+      }
+      try { rmSync(join(DIR, 'mint'), { recursive: true, force: true }); } catch {}
+      this._ctx.clear();
+    }
     if (!existsSync(keyPath) || !existsSync(crtPath)) {
       mkdirSync(DIR, { recursive: true, mode: 0o700 });
-      await sh(['req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-days', '3650', '-nodes',
+      await sh(['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:secp384r1',
+          '-sha384', '-days', '3650', '-nodes',
           '-keyout', keyPath, '-out', crtPath,
           '-subj', '/CN=YakGate Local CA/O=YakMesh',
           '-addext', 'basicConstraints=critical,CA:TRUE',
           '-addext', 'keyUsage=critical,keyCertSign,cRLSign']);
+      writeFileSync(algPath, 'ecdsa-p384\n', { mode: 0o600 });
     }
     this._ca = { key: readFileSync(keyPath), cert: readFileSync(crtPath) };
     return this._ca;
@@ -293,17 +308,17 @@ export class GateMitm {
     const csrPath = join(mint, safe + '.csr');
     const crtPath = join(mint, safe + '.crt');
     if (!existsSync(crtPath)) {
-      await sh(['req', '-newkey', 'rsa:2048', '-nodes',
+      await sh(['req', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:secp384r1', '-nodes',
           '-keyout', keyPath, '-out', csrPath, '-subj', '/CN=' + host]);
       const extPath = join(mint, safe + '.ext');
       writeFileSync(extPath,
         'subjectAltName=DNS:' + host + '\n' +
         'basicConstraints=critical,CA:FALSE\n' +
-        'keyUsage=critical,digitalSignature,keyEncipherment\n' +
+        'keyUsage=critical,digitalSignature\n' +
         'extendedKeyUsage=serverAuth\n');
       await sh(['x509', '-req', '-in', csrPath,
           '-CA', join(DIR, 'ca.crt'), '-CAkey', join(DIR, 'ca.key'),
-          '-CAcreateserial', '-days', '825', '-sha256',
+          '-CAcreateserial', '-days', '825', '-sha384',
           '-extfile', extPath, '-out', crtPath]);
     }
     // leaf+CA as ONE concatenated PEM: the [a,b] array form makes OpenSSL's
