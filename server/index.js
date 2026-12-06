@@ -2199,7 +2199,17 @@ export class YakmeshNode {
     // 30s chirp cadence). Peers settle on THIS value — the window is an
     // agreeable instant delivered in the proposal, not a local constant.
     const leadMs = (JHILKE_CONFIG.actPrepareMinTicks + JHILKE_CONFIG.actSwitchDelayTicks + 2) * 30000;
-    proposal.consentCloseMs = getCanonicalEpochStartTime(targetEpoch) - leadMs;
+    let consentCloseMs = getCanonicalEpochStartTime(targetEpoch) - leadMs;
+    if (consentCloseMs <= Date.now()) {
+      // epochBuffer 0 targets the CURRENT epoch — its canonical start is
+      // already past, so the anchored close is born expired and the round
+      // aborts within minutes (observed live, round-27 2026-12-06). Immediate
+      // rounds anchor to the announce instant instead: the close still rides
+      // the signed proposal (delivered, never assumed) and the window is the
+      // quorum-formation budget — human-scale by design, not a tick accident.
+      consentCloseMs = Date.now() + Math.max(leadMs, JHILKE_CONFIG.actReadyTimeoutTicks * 30000);
+    }
+    proposal.consentCloseMs = consentCloseMs;
     proposal.consentWindowLeadMs = leadMs;
 
     // The proposer's own proposal is its pending proposal too — the
@@ -2452,6 +2462,18 @@ export class YakmeshNode {
     // accept/reject legitimately supersedes it (late consent is still
     // consent). Once a terminal vote lands, nothing further gossips.
     if (this._actConsented) return;
+    // Consent after the delivered window closed is consent into a void: the
+    // round is dead or dying (the abort fires AT close), the vote can never
+    // join quorum — yet it would still seal an attestation artifact into the
+    // trail for a round that never armed (observed live, round-27). Refuse
+    // loudly at the funnel so every path — console, API, future — is guarded.
+    const closeMs = this._pendingACTProposal?.consentCloseMs ?? null;
+    if (closeMs && Date.now() > closeMs) {
+      log.warn('ACT: consent REFUSED — the delivered window closed; the round is dead. Await a new proposal.', {
+        targetEpoch, closedAt: new Date(closeMs).toISOString(), vote,
+      });
+      return;
+    }
     const terminal = vote === 'accept' || vote === 'reject';
     if (terminal) this._actConsented = true;
 
