@@ -1138,6 +1138,21 @@ export class YakmeshNode {
         this._handleUpgradeProposal(data, origin);
       }
 
+      // Pull-repair: a peer holds our ACT proposal but missed the offer —
+      // re-gossip the live announcement. Verification is structural: only
+      // respond while the round is actually live, and only with the offer
+      // we ourselves signed and announced (never relayed third-hand).
+      if (topic === 'upgrade:offer-request') {
+        const closeMs = this._pendingACTProposal?.consentCloseMs ?? null;
+        const roundLive = closeMs ? Date.now() < closeMs : !!this._acceptedUpgrade;
+        if (this._announcedOffer && roundLive) {
+          log.warn('UPDATE: re-announcing offer on peer request', {
+            requester: peerTag(data.requester || '?'), targetEpoch: data.targetEpoch,
+          });
+          this.gossip.spreadRumor('upgrade:proposal', this._announcedOffer);
+        }
+      }
+
       // Handle post-upgrade landing witnesses — the rumor can only ride
       // this mesh when the sender's codebase fingerprint equals ours, so
       // the transport itself is the same-files proof.
@@ -2261,6 +2276,22 @@ export class YakmeshNode {
       log.info('ACT: proposal held — awaiting operator acceptance of the matching upgrade offer', {
         targetEpoch: data.targetEpoch,
       });
+      // Pull-repair (round-29 gap): a held proposal with no matching offer in
+      // hand means the single-emission offer rumor missed us. Do not wait
+      // passively — ask the proposer directly. Once per round per node; the
+      // proposer's response is a re-gossip, deduped cheaply everywhere else.
+      if (!this._pendingUpgradeOffer && !this._acceptedUpgrade
+          && this._offerRequestSentFor !== data.targetEpoch) {
+        this._offerRequestSentFor = data.targetEpoch;
+        this.gossip.spreadRumor('upgrade:offer-request', {
+          targetEpoch: data.targetEpoch,
+          requester: this.identity.identity.nodeId,
+          proposer: origin,
+        });
+        log.warn('UPDATE: offer missing for held ACT proposal — requesting re-announce', {
+          targetEpoch: data.targetEpoch, proposer: peerTag(origin),
+        });
+      }
     }
   }
 
@@ -6684,6 +6715,26 @@ export class YakmeshNode {
         proposal.sigCommitments = sig?.commitments ?? null;
       }
       this.gossip.spreadRumor('upgrade:proposal', proposal);
+      // Re-announce machinery (round-29 gap): the offer used to be a
+      // single-emission rumor — one jittered send and the round was
+      // invisible to a peer forever. While the round lives, re-gossip on a
+      // chirp-aligned cadence; dedup makes repetition cheap for peers that
+      // already hold it. Self-terminating: the interval clears itself when
+      // the consent window passes or the round state evaporates.
+      this._announcedOffer = proposal;
+      if (this._offerRegossipTimer) clearInterval(this._offerRegossipTimer);
+      this._offerRegossipTimer = setInterval(() => {
+        const closeMs = this._pendingACTProposal?.consentCloseMs ?? null;
+        const roundLive = closeMs ? Date.now() < closeMs
+          : !!(this._pendingACTProposal || this._acceptedUpgrade);
+        if (!roundLive || !this._announcedOffer) {
+          clearInterval(this._offerRegossipTimer);
+          this._offerRegossipTimer = null;
+          return;
+        }
+        this.gossip.spreadRumor('upgrade:proposal', this._announcedOffer);
+      }, 90000);
+      this._offerRegossipTimer.unref?.();
       log.warn('UPDATE: announcement gossiped', {
         newNetwork: newCodeHash.slice(0, 16),
         signed: !!proposal.signature,
