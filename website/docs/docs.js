@@ -181,6 +181,12 @@ document.querySelectorAll('a[href^="#"]').forEach(function(anchor) {
  * max: max opacity (0-1)
  */
 var PARTICLE_THEMES = {
+    'sarai': {
+      count: 11,
+      colors: ['#fcd9a8', '#f5b942', '#e8e0d0', '#93c5fd'],
+      glows: ['rgba(252,217,168,0.35)', 'rgba(245,185,66,0.3)', 'rgba(232,224,208,0.3)', 'rgba(147,197,253,0.3)'],
+      sizes: [2, 5], pulse: [3, 5.5], drift: 'rise', max: 0.65
+    },
     'bato': {
       count: 13,
       colors: ['#fef08a', '#fde047', '#d9f99d', '#cdee69'],

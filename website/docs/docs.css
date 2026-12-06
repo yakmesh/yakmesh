@@ -289,6 +289,11 @@ body.sidebar-narrow::after {
   [data-theme="bato"] body::after { animation: none; }
 }
 
+/* SARAI — the caravan ascent: dawn switchbacks, the new camp above */
+[data-theme="sarai"] body::after {
+  background-image: url('assets/silhouettes/sarai-ascent.svg');
+}
+
 /* SEVA - Offering hands, selfless compute sharing */
 [data-theme="seva"] body::after {
   background-image: url('assets/silhouettes/seva-hands.svg');
@@ -619,6 +624,7 @@ pre[class*="language-"] {
   --theme-glow: rgba(251, 191, 36, 0.15);
 }
 [data-theme="bato"] { --theme-accent: #cdee69; }
+[data-theme="sarai"] { --theme-accent: #f5b942; }
 
 /* SEVA - Emerald hands, selfless compute sharing */
 [data-theme="seva"] {

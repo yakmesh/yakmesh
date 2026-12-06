@@ -6,7 +6,7 @@
  * Regenerate with: npm run build:docs
  * Source: website/docs/
  * 
- * @generated 2026-12-05T23:57:07.569Z
+ * @generated 2026-12-06T00:08:18.218Z
  * @module embedded-docs/bundle
  */
 
@@ -14,7 +14,7 @@
  * Master hash of the entire documentation bundle.
  * Computed as: SHA3-256(sorted individual file hashes joined)
  */
-export const BUNDLE_HASH = '690f91757e9ed3b5dc47b0ac0a65f8e687f39b5a00e5bdefcb53eff6aa896f4e';
+export const BUNDLE_HASH = 'b940f7b54c20a48d32d8c433fdd8a2fc5a7b73dd3bfc2348a38e9b7db42aad5d';
 
 /**
  * Version of the documentation bundle.
@@ -25,7 +25,7 @@ export const BUNDLE_VERSION = '3.5.30';
 /**
  * Build timestamp (ISO 8601)
  */
-export const BUNDLE_BUILT_AT = '2026-12-05T23:57:07.569Z';
+export const BUNDLE_BUILT_AT = '2026-12-06T00:08:18.218Z';
 
 /**
  * Index of all files in the documentation bundle.
@@ -54,28 +54,28 @@ export const FILE_INDEX = {
     "contentType": "application/octet-stream"
   },
   "adapters.html": {
-    "hash": "77d49ed655f7ba7a602d3a369b4eb280278fdfecf849089d45b4d8f9dc5ee8cc",
-    "size": 46751,
+    "hash": "e1b102e677d85ecded09253319172922e8512526f3e7fad2fa8a0e7c0a140d0f",
+    "size": 46746,
     "contentType": "text/html; charset=utf-8"
   },
   "advanced-systems.html": {
-    "hash": "b7d1fb5b4b50ffd7781509db8fc48c822b166cbdad64e486e00bd423f3b717cb",
-    "size": 52786,
+    "hash": "8be37d6fe2ce4ecc1ece48060e5ad2ed44185a2ee1f07778ec9890d9041a1b6f",
+    "size": 52781,
     "contentType": "text/html; charset=utf-8"
   },
   "aguwa.html": {
-    "hash": "586c41b1cfa78d558d2ea750b16a72895c81c09fa85a417208d9608c278c8dd8",
-    "size": 48883,
+    "hash": "6653693d624c5bb30eeadcb0bf581910d63576145e425a43a367228a9d166a8f",
+    "size": 48878,
     "contentType": "text/html; charset=utf-8"
   },
   "annex.html": {
-    "hash": "f6b7e5821b0417399193ca2bb0cd036516e6d607037319ea19cf4b7f108ddaac",
-    "size": 54377,
+    "hash": "950f86dc67be19999846ae3cd8e9a01be01e67be3891099904519baf4b38959c",
+    "size": 54372,
     "contentType": "text/html; charset=utf-8"
   },
   "api.html": {
-    "hash": "ca670dcb4a0c7a2a61eabf6e74d575f56aa3d2b7993640e08fd992f71fa235e1",
-    "size": 52358,
+    "hash": "d259d27bad9f86358dca807c909fcf24da3984097c58628d3918be952f052907",
+    "size": 52353,
     "contentType": "text/html; charset=utf-8"
   },
   "apple-touch-icon.png": {
@@ -258,6 +258,11 @@ export const FILE_INDEX = {
     "size": 4458,
     "contentType": "image/svg+xml"
   },
+  "assets/silhouettes/sarai-ascent.svg": {
+    "hash": "701649e209aeb3d628d09e0a1116ad4966716855a1cdb1b738a3dc2baa9d77a0",
+    "size": 6173,
+    "contentType": "image/svg+xml"
+  },
   "assets/silhouettes/seva-hands.svg": {
     "hash": "795adb377156e2d6555771383c408eb0d0106b46dcf6eae83c63615f84dfee48",
     "size": 3936,
@@ -339,58 +344,58 @@ export const FILE_INDEX = {
     "contentType": "image/svg+xml"
   },
   "bato.html": {
-    "hash": "5e306022f0d2e61be0515a07491e3adc2d123a5e0cb553e0d5bad8a1707f0485",
-    "size": 46147,
+    "hash": "6a7f6c7a079afd02d9ef816839029029dfea263aab0045c03575da10155a0f62",
+    "size": 46133,
     "contentType": "text/html; charset=utf-8"
   },
   "c2c.html": {
-    "hash": "b547b579d1c1192057b985ada3fe61f50076aed367a3840819677c7f7a66a3a1",
-    "size": 70397,
+    "hash": "c676d4d104a5c711061c3c663f28c9bfb4d9bf5f262d32da91c1b080be2ae20e",
+    "size": 70392,
     "contentType": "text/html; charset=utf-8"
   },
   "cli.html": {
-    "hash": "7c548084a7e62e7d7f9fe760eb1e16c39209e8010a58522d282edb236a0c16cc",
-    "size": 83847,
+    "hash": "b701a38d566ce96659f4049574977e7c44fc004640f2cf472d99a5fb38dcb0f0",
+    "size": 83842,
     "contentType": "text/html; charset=utf-8"
   },
   "configuration.html": {
-    "hash": "be2a81eb5710b90bfdf297b2a1628bd9205f26cea7435a0682b80dc15c83e05a",
-    "size": 60970,
+    "hash": "0ae76c423fe7d9ac4b22b6102f430ecd023bc2a47a43e72df772f86e3ec11c32",
+    "size": 60965,
     "contentType": "text/html; charset=utf-8"
   },
   "darbar.html": {
-    "hash": "dc38b611748c54d04d1681a193cdfabcdd003a6f7108d9a7ba56991e47174b76",
-    "size": 51931,
+    "hash": "b1b307c01c65232b7d421b166df1d750d4046e838a6c6f5e5eb1494b42adf4e4",
+    "size": 51926,
     "contentType": "text/html; charset=utf-8"
   },
   "darshan.html": {
-    "hash": "1fc020b50902b9f17e46427dc507bf0ece31416cc105060d86cb5085d6b36850",
-    "size": 54829,
+    "hash": "8ada8d44735965b65ec1581352206ee17c9def1664a44783d076748778454f83",
+    "size": 54824,
     "contentType": "text/html; charset=utf-8"
   },
   "dharma.html": {
-    "hash": "790afc2a15d8945f8b92575a05c7fc29a3d4bd7a0f652ce3f787966e187d4683",
-    "size": 46772,
+    "hash": "3d0003a0e02d575c12c0c4c0335dcb19a4bf3855cc010511f663c533f551c0c1",
+    "size": 46767,
     "contentType": "text/html; charset=utf-8"
   },
   "docs-bundle.html": {
-    "hash": "be24553c478f71325f7a4e0f5132c80c224155966dbbe12f5079667f02e033b3",
-    "size": 48151,
+    "hash": "d027a9403175e31a1855b09afdb2436c3d1b3d57fbcc0da31d2488cb266fc0ba",
+    "size": 48146,
     "contentType": "text/html; charset=utf-8"
   },
   "docs.css": {
-    "hash": "51b7d8471b873723b9d7c102f589d0944ebb3af3bb8748ae89765037b1c27171",
-    "size": 66462,
+    "hash": "0d59010e88ad29f1373f7d9b4a9d1aa1d3d59ba7354140b59a0083c7dac73bf8",
+    "size": 66687,
     "contentType": "text/css; charset=utf-8"
   },
   "docs.js": {
-    "hash": "442bb819cc63852e4d725a1450f72c844e77468fe7811c08b057c33003a9caef",
-    "size": 28630,
+    "hash": "6cf46e7c9562271ee573fd4b68de0888bd52ec10ffac32d0b101b84322b28ea1",
+    "size": 28907,
     "contentType": "application/javascript; charset=utf-8"
   },
   "doko.html": {
-    "hash": "7d84f89cbd4f57c067a5138f0a2dd58fd6e0956be668f33194c1f0648693ca51",
-    "size": 49130,
+    "hash": "55ca17ff1f9e1ceb0ae163f511c4f58a79975d294f5a33aa55fe830dfabe3b85",
+    "size": 49125,
     "contentType": "text/html; charset=utf-8"
   },
   "favicon.ico": {
@@ -404,23 +409,23 @@ export const FILE_INDEX = {
     "contentType": "image/svg+xml"
   },
   "geo-proof.html": {
-    "hash": "6a3550c27d118774513a314131776b5ee6b454aab03c8684fee6df25a994f4b0",
-    "size": 42617,
+    "hash": "9ff267bd4069f0c7cd4ab5c2993c575a30158380ebbf18cda6388222e15550ca",
+    "size": 42612,
     "contentType": "text/html; charset=utf-8"
   },
   "getting-started.html": {
-    "hash": "e6195520b4f0e15a4222447c849cc927f3986b115fc044ec2785ca258c1d8479",
-    "size": 41185,
+    "hash": "55c2d564a4715a9fa8dca264bdd68a1a604de42dbfbf98a8ee97f2593cdd17fd",
+    "size": 41085,
     "contentType": "text/html; charset=utf-8"
   },
   "gumba-tutorial.html": {
-    "hash": "dcbc2976b7b5fe0c35b7adb1b7958f90446a2fc79e23a2d0b9eafc9b6af718d9",
-    "size": 50248,
+    "hash": "85b87f8178a851d9a87c16f961ce5b958b9a51ee7be63892e8fba1b3005b5848",
+    "size": 50237,
     "contentType": "text/html; charset=utf-8"
   },
   "gumba.html": {
-    "hash": "9e693db64897929b9be89df19816d7ec9f0b743d657f4d6155ee64a101166f08",
-    "size": 55371,
+    "hash": "7406d0813af60b0282ca426af1763c13fdb1203b38d16b82f226ba71b32315c7",
+    "size": 55366,
     "contentType": "text/html; charset=utf-8"
   },
   "icon.svg": {
@@ -429,68 +434,68 @@ export const FILE_INDEX = {
     "contentType": "image/svg+xml"
   },
   "index.html": {
-    "hash": "51eec6573413d71a7b2677344d8a2e628795752f1fb504796aa160548ec1395d",
-    "size": 61941,
+    "hash": "7d34dfb45d3e2428fba27e80e5a4bc6d28436a0f2eccd6987b5af0511256c42e",
+    "size": 61930,
     "contentType": "text/html; charset=utf-8"
   },
   "jhilke.html": {
-    "hash": "85f1e1c8ceebec79b77059ba7bce7138fd171f7bdf0c3a79212685e54908022e",
-    "size": 81285,
+    "hash": "0672bba50ce873831518bc5c48c94ff51965c364166eb3ddaa8bc0a810e4d773",
+    "size": 81274,
     "contentType": "text/html; charset=utf-8"
   },
   "karma.html": {
-    "hash": "5f26b70bbe2847e09f4aa04cae207636a2c5d7da428212e7ba5a2a685a8b33de",
-    "size": 51308,
+    "hash": "5577b6d6f29df1d49a2ea3f26142181db6e2c79393205b11c8324da183decb23",
+    "size": 51303,
     "contentType": "text/html; charset=utf-8"
   },
   "katha.html": {
-    "hash": "b42111bfe5c2a2f4d3dc6653306968730341bcb6aa2d4c0f1b08f57f23918030",
-    "size": 47168,
+    "hash": "d66831d35fe7cc657717d6ec1b7ba87663b2bf6bd61418887357f412ea40d528",
+    "size": 47163,
     "contentType": "text/html; charset=utf-8"
   },
   "lama.html": {
-    "hash": "4d5e4df19a7830a0115ca564508b3d08b597251dd9c189fae242d85f1af6fa51",
-    "size": 45464,
+    "hash": "269ce22eec4f1ed415db1e0e766bdde03c757fc9fef5c1ac5183dcd25dd49a71",
+    "size": 45459,
     "contentType": "text/html; charset=utf-8"
   },
   "mandala.html": {
-    "hash": "c8d2a903f332b95ba5017936432877217a6f67df4c9c8dd267093d1f8353ac10",
-    "size": 50958,
+    "hash": "f91a03f710c5e71bd39e48845994a07e51e3bb6a59815369f24dc2348122ed1c",
+    "size": 50953,
     "contentType": "text/html; charset=utf-8"
   },
   "mani.html": {
-    "hash": "2c6c86f4be375a57481afc73383e8d272bfa504556ed566ffe4277f7973baa3a",
-    "size": 45573,
+    "hash": "8763f94fb2e8c80555cdcdce1c8949ea1e7e340dd34a90d6f7c0a60630420528",
+    "size": 45568,
     "contentType": "text/html; charset=utf-8"
   },
   "mantra.html": {
-    "hash": "e1060e1020449f61f2226e3bf0ea947918fd9b7d4b74d151b5c2b8159d11a22f",
-    "size": 48642,
+    "hash": "1f5e80f36d3de4495675dbdde90c43fe34a79fc4f7a3cc6d5e6cd07862a30d16",
+    "size": 48637,
     "contentType": "text/html; charset=utf-8"
   },
   "mesh.html": {
-    "hash": "bd7a2f0fb3c91c625e07795456af88b203943701d8d819bfc512ae1817cdb33a",
-    "size": 73930,
+    "hash": "95b53b2f05b1f0e04e9e5d61d67df35302eeff7d99eb9ac5b5fcc2d463c02019",
+    "size": 73925,
     "contentType": "text/html; charset=utf-8"
   },
   "nakpak.html": {
-    "hash": "ebd3ff035337e7e0f59c7292809c543064e3d05a1489954b42b8c8e57e72e828",
-    "size": 43541,
+    "hash": "72f9d00a4d6560eb035999f47e44e68b898967421a43b22e00ffa7c42b0e4748",
+    "size": 43536,
     "contentType": "text/html; charset=utf-8"
   },
   "namche.html": {
-    "hash": "86c2eaf46738d22541d009cc5f358dbad60684500924ed8002b317011ce28b15",
-    "size": 44537,
+    "hash": "4a7a2a69f4ef07b5ce8a34347a0a160406fc67b06b6ba7a5b81e9bcb3b286114",
+    "size": 44532,
     "contentType": "text/html; charset=utf-8"
   },
   "nav-order.json": {
-    "hash": "17f48b384fa77199f1ff49a55ea8a37f39404f023ee83cbabb9e80e1f41574df",
-    "size": 11462,
+    "hash": "f090cacef0af3cc69eb34775e044b0fb85a507f97de2ea2ff7d1b869754d0a93",
+    "size": 11367,
     "contentType": "application/json"
   },
   "prahari.html": {
-    "hash": "18ac74a8720948e8580b633646b45e033f1204c0e353e3404ce30b2a39770301",
-    "size": 62612,
+    "hash": "a188015b4e12abebb77d918e0631a34947d1c167c3bd2b33aad187af2990b246",
+    "size": 62607,
     "contentType": "text/html; charset=utf-8"
   },
   "prism-bash.min.js": {
@@ -524,23 +529,28 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "quick-reference.html": {
-    "hash": "23f16ae204a27615e82821751e9c6483d3c9b565607d3400320310e203605616",
-    "size": 53428,
+    "hash": "968089b9bc243bfd415c3a818ee4de42c0aa09c45263a57be42d250f45a28c20",
+    "size": 53417,
     "contentType": "text/html; charset=utf-8"
   },
   "sakshi.html": {
-    "hash": "110457d77b410b52b853c5c9ccafb6b1900b6fdc5376522c6c42efc95e350842",
-    "size": 65307,
+    "hash": "5e9139b95ca7ead2861ff138a4c5361ebe28f9ace4540a1581d4d1de1c0cfa08",
+    "size": 65302,
     "contentType": "text/html; charset=utf-8"
   },
   "samuha.html": {
-    "hash": "92b1048f9ec331a3c0dad1a28d4defda48a9cc663b6ef5a1080bc136ead7879a",
-    "size": 46854,
+    "hash": "b81cf3f084f1af8a6529389f9882bb483175e418ae731e0e96003e16cdae1c74",
+    "size": 46849,
     "contentType": "text/html; charset=utf-8"
   },
   "sangha.html": {
-    "hash": "6f89b607e44de44aa07c32a62716d61c88b2b8a1a78238e1d22692a2a12d5cad",
-    "size": 50835,
+    "hash": "b19225d728bfccb9a57ea434eed861dab383a3170ca329ae9657b893a67708b9",
+    "size": 50830,
+    "contentType": "text/html; charset=utf-8"
+  },
+  "sarai.html": {
+    "hash": "ab2a93206befad4389054eaa632e949da3747597c927913a38614d98e96d0277",
+    "size": 42622,
     "contentType": "text/html; charset=utf-8"
   },
   "search-index.js": {
@@ -549,13 +559,13 @@ export const FILE_INDEX = {
     "contentType": "application/javascript; charset=utf-8"
   },
   "seva.html": {
-    "hash": "883631ac8656dde044bbad09fa9501f371df543e4bbab9c6313ec2eb0c6eb6ae",
-    "size": 44979,
+    "hash": "e1f65f04d940eb9b1ab97e09b2486127269397963a4b49d75c0c6e93bf39ebd5",
+    "size": 44974,
     "contentType": "text/html; charset=utf-8"
   },
   "sherpa.html": {
-    "hash": "d8fd7ad172a2b1d898158a211d0e5e66c76267b128469e9118c971f416092c1d",
-    "size": 41743,
+    "hash": "b479903450086368bebdf7e847363bdcb22db10bdea2d927c75be2b0ef8377ea",
+    "size": 41738,
     "contentType": "text/html; charset=utf-8"
   },
   "sitemap.xml": {
@@ -564,13 +574,13 @@ export const FILE_INDEX = {
     "contentType": "application/octet-stream"
   },
   "studio.html": {
-    "hash": "bfdff0f4357fac76e7b29f1002ff3fa4a2d9d42f85b18f84b7686306f4b831ab",
-    "size": 41062,
+    "hash": "f472ec9f92fb79c36dab7b667147e57f85d735eb4a3a8bdd32212c2c29363ef6",
+    "size": 41057,
     "contentType": "text/html; charset=utf-8"
   },
   "stupa.html": {
-    "hash": "18af10801299a30fc26f13cbe93ded3a6dfba50fc58883798e30a23cf12994ea",
-    "size": 47165,
+    "hash": "daf6eebe1048ab107cb5a4f9686815fa8d8fb96dd4891e33397f499cb04282e5",
+    "size": 47160,
     "contentType": "text/html; charset=utf-8"
   },
   "tailwind.min.css": {
@@ -579,8 +589,8 @@ export const FILE_INDEX = {
     "contentType": "text/css; charset=utf-8"
   },
   "tattva.html": {
-    "hash": "ecf158900487648e36640138d97d50e9f00b5c64677c409836ac37c70d984d21",
-    "size": 71142,
+    "hash": "3571c57c7fe8dd2279246ec8f8554df141cacd4f209e73e5618fbbf6e002fa61",
+    "size": 71137,
     "contentType": "text/html; charset=utf-8"
   },
   "terms.html": {
@@ -589,13 +599,13 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "time-sources.html": {
-    "hash": "7b155d76c5bfd586b37070cd66c48589486dedd4c48f7d8fb9c0018d6ce572e0",
-    "size": 70793,
+    "hash": "21cef6824b1bd9204cd9c76837fbd9568fa55d89cd5c42849388221463017a0d",
+    "size": 70788,
     "contentType": "text/html; charset=utf-8"
   },
   "tivra.html": {
-    "hash": "122f3ae01b295c04c9a8cc9a675dbbc8696db955226f66c3033656cc553e583f",
-    "size": 56534,
+    "hash": "1f5011c3bc6efe400f966fe8d50de43cc626ff2ae7df212efa14cb9077124601",
+    "size": 56529,
     "contentType": "text/html; charset=utf-8"
   },
   "tools/build-search-index.mjs": {
@@ -614,13 +624,13 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "tribhuj.html": {
-    "hash": "9f70b95a1f809e0d51a117dba1d9684ddd80192a127ecb5e8812f22a0ead9226",
-    "size": 63910,
+    "hash": "a9248193a0db9a7549c4263bb351d04abf7657162fcb2fc46d3e051d98f67831",
+    "size": 63905,
     "contentType": "text/html; charset=utf-8"
   },
   "trust-security.html": {
-    "hash": "92020ce410074c2b23eafc948f9253d87ab29370e5a6236ed400bc32f725f199",
-    "size": 61858,
+    "hash": "d50bda22ab41461766d05e9b94e73e260909986b4e36b39eebfd856862b44c1d",
+    "size": 61853,
     "contentType": "text/html; charset=utf-8"
   },
   "tutorials/backup-recovery.html": {
@@ -689,23 +699,18 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "tutorials.html": {
-    "hash": "ee1e7810bfaff7f0fcda7a8315c90ecad26a081ba3e480f18d1aed1d0dc392c1",
-    "size": 48972,
-    "contentType": "text/html; charset=utf-8"
-  },
-  "upgrades.html": {
-    "hash": "123c7b2655f8b5f259f1ac8e053b832e851d631d200b0487b3db088e652f81ef",
-    "size": 42390,
+    "hash": "3a99bbd2137e2897951e6b80c965846f9c0f796b751565caf01ea16b2847a757",
+    "size": 48872,
     "contentType": "text/html; charset=utf-8"
   },
   "vani.html": {
-    "hash": "d578cd12ec616475719799203c1bdbf4cb1179035ed67f3385c69786aa59adc9",
-    "size": 56863,
+    "hash": "5133e9cfab5b726c5b48e6b1d142f015a18062076f0ad1b11fc2499b2e51e6f3",
+    "size": 56858,
     "contentType": "text/html; charset=utf-8"
   },
   "version-history.html": {
-    "hash": "3fd542486fc649b4ecbf96f113f606247addfa531ebab563a2a5b5e06bf0e563",
-    "size": 60364,
+    "hash": "5ba0c5af535b932ce89ea2220efdcf56f9673df1c302c60f4ecaec03446c6903",
+    "size": 60353,
     "contentType": "text/html; charset=utf-8"
   },
   "version.js": {
@@ -714,8 +719,8 @@ export const FILE_INDEX = {
     "contentType": "application/javascript; charset=utf-8"
   },
   "webserver.html": {
-    "hash": "1b584e9cc8bba95a8344338cb906f95ed7271dff9641cc6211c4e4af8926a4d7",
-    "size": 39198,
+    "hash": "703aaf85d924a61b09ca12212a418e41365a5538d038ed7a9ee1dbde49a42283",
+    "size": 39193,
     "contentType": "text/html; charset=utf-8"
   },
   "yak-icon.png": {
@@ -729,23 +734,23 @@ export const FILE_INDEX = {
     "contentType": "image/svg+xml"
   },
   "yak-protocol.html": {
-    "hash": "0d084818141d60d327a7cd5a117afa5a23cc8f82bad49389a66e09ae56713428",
-    "size": 46089,
+    "hash": "e9309189d302dbf35bef227bfe01af23fd779628ee932cf830a4caed0633921d",
+    "size": 46084,
     "contentType": "text/html; charset=utf-8"
   },
   "yakapp.html": {
-    "hash": "6566128223a2493b828a575f19e463bad8447b110d473bad93cc95f28f21dd82",
-    "size": 52039,
+    "hash": "d05a551f768bc0eca6098cc3f3a8ef5c7bf8642166f3fb7ff3cf99ecbf06eafc",
+    "size": 52034,
     "contentType": "text/html; charset=utf-8"
   },
   "ypc27.html": {
-    "hash": "27f241fbb5577182cd9e6c282c7f8944d409becde22d730817fd99d8b983efb4",
-    "size": 51298,
+    "hash": "34b7cb8d2d27b651f9fe1df0690853d5aa17c798d9c346218added81db846f7c",
+    "size": 51293,
     "contentType": "text/html; charset=utf-8"
   },
   "yurt.html": {
-    "hash": "279afe76e1253ddecf935fa70c231e044256b519cf99d849037834275b301bd7",
-    "size": 54258,
+    "hash": "2858b08be06fb691ff70969bbc8c4e8fc9c08abe0c16b12524b20b2d7b210379",
+    "size": 54253,
     "contentType": "text/html; charset=utf-8"
   }
 };

@@ -20,11 +20,11 @@
       "description": "Quick start guide"
     },
     {
-      "file": "upgrades.html",
+      "file": "sarai.html",
       "icon": "⬆️",
       "svgIcon": "rocket",
-      "title": "Mesh Upgrades",
-      "description": "The coordinated transition pipeline — signed proposal, operator consent, mesh-native transfer, epoch-locked execution, witnessed landing, sealed provenance."
+      "title": "SARAI",
+      "description": "Signed Assent — Rebuild And Installation: the mesh moves house together."
     },
     {
       "file": "tutorials.html",
