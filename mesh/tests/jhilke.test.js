@@ -617,3 +617,83 @@ describe('JhilkeCoordinator', () => {
         });
     });
 });
+
+
+// ═══════════════════════════════════════════════════════════════
+// ACT TRANSFER GATE — the package must declare complete before
+// readiness; the mesh must acknowledge before SWITCH (round-28 gap)
+// ═══════════════════════════════════════════════════════════════
+
+describe('ACT transfer gate', () => {
+    const ROUND_HASH = 'ab'.repeat(32);
+    let jhilke;
+
+    beforeEach(() => {
+        jhilke = new JhilkeCoordinator({
+            codeHash: CODE_HASH_A,
+            nodeId: NODE_A,
+            mesh: createMockMesh(),
+        });
+    });
+
+    afterEach(() => {
+        if (jhilke._actTimer) clearInterval(jhilke._actTimer);
+        jhilke._actState = null;
+    });
+
+    const tick = (n) => { for (let i = 0; i < n; i++) jhilke._actTick(); };
+
+    test('PREPARE does not advance while transfer incomplete, even past minTicks', () => {
+        jhilke.beginACT(99999999, 2, null, {
+            packageHash: ROUND_HASH,
+            transferComplete: () => false,
+        });
+        tick(6); // actPrepareMinTicks is 3 — well past
+        expect(jhilke._actState).toBe('PREPARE');
+    });
+
+    test('PREPARE advances once the package declares complete', () => {
+        let complete = false;
+        jhilke.beginACT(99999999, 2, null, {
+            packageHash: ROUND_HASH,
+            transferComplete: () => complete,
+        });
+        tick(4);
+        expect(jhilke._actState).toBe('PREPARE');
+        complete = true;
+        tick(1);
+        expect(jhilke._actState).toBe('READY');
+    });
+
+    test('rounds without a package are unaffected by the gate', () => {
+        jhilke.beginACT(99999999, 2, null, { packageHash: null, transferComplete: () => false });
+        tick(4);
+        expect(jhilke._actState).toBe('READY');
+    });
+
+    test('peer READY without verified bytes does not count toward SWITCH', () => {
+        jhilke.beginACT(99999999, 2, null, {
+            packageHash: ROUND_HASH,
+            transferComplete: () => true,
+        });
+        tick(4); // local reaches READY
+        expect(jhilke._actState).toBe('READY');
+        // peer announces READY but staged null — bytes not verified
+        jhilke.handleACTState(NODE_B, { state: 'READY', targetEpoch: 99999999, staged: null });
+        tick(1);
+        expect(jhilke._actState).toBe('READY'); // NOT SWITCH
+        // peer converges — declaration now matches the round hash
+        jhilke.handleACTState(NODE_B, { state: 'READY', targetEpoch: 99999999, staged: ROUND_HASH });
+        tick(1);
+        expect(jhilke._actState).toBe('SWITCH');
+    });
+
+    test('staged declaration rides the act:state payload', () => {
+        jhilke.beginACT(99999999, 2, null, {
+            packageHash: ROUND_HASH,
+            transferComplete: () => false,
+        });
+        const payload = jhilke._actPayload('PREPARE');
+        expect(payload.staged).toBeNull();
+    });
+});

@@ -493,7 +493,7 @@ export class JhilkeCoordinator extends EventEmitter {
    * @param {number} targetEpoch - The AGUWA epoch at which to execute
    * @param {number} epochBufferN - Dynamic epoch buffer from propagation model (minimum 2)
    */
-  beginACT(targetEpoch, epochBufferN = 2, consentCloseMs = null) {
+  beginACT(targetEpoch, epochBufferN = 2, consentCloseMs = null, actOpts = {}) {
     if (this._actState) {
       log.warn('ACT: Already in progress, ignoring duplicate beginACT');
       return;
@@ -502,6 +502,14 @@ export class JhilkeCoordinator extends EventEmitter {
     this._actState = 'PREPARE';
     this._actTargetEpoch = targetEpoch;
     this._actEpochBuffer = epochBufferN;
+    // Transfer gate (2026-12-06, round-28 design gap): SWITCH terminal used to
+    // fire whether or not the package had actually arrived — a node could
+    // "coordinate" into an upgrade it did not hold. Now the round carries the
+    // proposal's packageHash and a completion predicate; PREPARE cannot end,
+    // and peer READY does not count, until the bytes are verified-staged.
+    this._actPackageHash = actOpts.packageHash || null;
+    this._actTransferCheck = typeof actOpts.transferComplete === 'function' ? actOpts.transferComplete : null;
+    this._actTransferDeferNoted = 0;
     // The consent window is DELIVERED in the proposal, deterministically
     // derived — never a locally-assumed constant. Peers settle on the same
     // close instant; the tick-count watchdog below is the degradation path
@@ -516,7 +524,23 @@ export class JhilkeCoordinator extends EventEmitter {
       epochBuffer: epochBufferN,
     });
 
-    this.emit('act:state', { state: 'PREPARE', targetEpoch });
+    this.emit('act:state', this._actPayload('PREPARE'));
+  }
+
+  /**
+   * act:state payload — carries this node's transfer completion declaration.
+   * The package "declares complete" through the predicate the server wired in;
+   * the value rides every state broadcast so peers watch it converge in real
+   * time rather than inferring readiness from silence.
+   */
+  _actPayload(state) {
+    const complete = !this._actPackageHash
+      || (this._actTransferCheck ? !!this._actTransferCheck() : false);
+    return {
+      state,
+      targetEpoch: this._actTargetEpoch,
+      staged: this._actPackageHash ? (complete ? this._actPackageHash : null) : null,
+    };
   }
 
   /**
@@ -531,7 +555,7 @@ export class JhilkeCoordinator extends EventEmitter {
     const { state, targetEpoch } = data;
     if (targetEpoch !== this._actTargetEpoch) return; // Different ACT round
 
-    this._actPeerStates.set(peerId, state);
+    this._actPeerStates.set(peerId, { state, staged: data.staged || null });
 
     log.debug('ACT: Peer state update', {
       peer: peerId.slice(0, 16),
@@ -569,22 +593,36 @@ export class JhilkeCoordinator extends EventEmitter {
       case 'PREPARE':
         this._actPrepareTicks++;
         if (this._actPrepareTicks >= JHILKE_CONFIG.actPrepareMinTicks) {
-          // Minimum prepare time elapsed → advance to READY
+          // Transfer gate: minimum prepare time is necessary but not sufficient —
+          // a round carrying a package cannot leave PREPARE until the bytes are
+          // verified-staged locally. Loud, never silent: say what we wait for.
+          if (this._actPackageHash && this._actTransferCheck && !this._actTransferCheck()) {
+            this._actTransferDeferNoted++;
+            if (this._actTransferDeferNoted === 1 || this._actTransferDeferNoted % 4 === 0) {
+              log.warn('ACT: PREPARE held — package transfer incomplete, readiness deferred', {
+                targetEpoch: this._actTargetEpoch,
+                ticks: this._actPrepareTicks,
+              });
+            }
+            this.emit('act:state', this._actPayload('PREPARE'));
+            break;
+          }
+          // Minimum prepare time elapsed, bytes in hand → advance to READY
           this._actState = 'READY';
           log.info('ACT: PREPARE → READY(0)', {
             prepareTicks: this._actPrepareTicks,
             targetEpoch: this._actTargetEpoch,
           });
-          this.emit('act:state', { state: 'READY', targetEpoch: this._actTargetEpoch });
+          this.emit('act:state', this._actPayload('READY'));
           this._checkAllReady();
         } else {
-          this.emit('act:state', { state: 'PREPARE', targetEpoch: this._actTargetEpoch });
+          this.emit('act:state', this._actPayload('PREPARE'));
         }
         break;
 
       case 'READY': {
         // Broadcast our READY state — waiting for peers
-        this.emit('act:state', { state: 'READY', targetEpoch: this._actTargetEpoch });
+        this.emit('act:state', this._actPayload('READY'));
         this._actReadyTicks = (this._actReadyTicks || 0) + 1;
         // Deterministic window: when the proposal delivered consentCloseMs,
         // the quorum decision happens at that instant — every peer computes
@@ -631,7 +669,7 @@ export class JhilkeCoordinator extends EventEmitter {
             });
           }
         }
-        this.emit('act:state', { state: 'SWITCH', targetEpoch: this._actTargetEpoch });
+        this.emit('act:state', this._actPayload('SWITCH'));
         break;
     }
   }
@@ -646,9 +684,18 @@ export class JhilkeCoordinator extends EventEmitter {
     // If no peers tracked yet, stay in READY
     if (this._actPeerStates.size === 0) return;
 
-    for (const [, peerState] of this._actPeerStates) {
-      // Need all peers in READY or SWITCH (already past READY)
+    for (const [, peer] of this._actPeerStates) {
+      // Need all peers in READY or SWITCH (already past READY) — peer entries
+      // are {state, staged} post transfer-gate; tolerate bare strings from
+      // stale peers by treating them as unstaged (refuse, never assume).
+      const peerState = typeof peer === 'string' ? peer : peer.state;
       if (peerState !== 'READY' && peerState !== 'SWITCH') return;
+      // The mesh acknowledges the package declaration: a peer whose verified
+      // bytes do not match the round hash is not ready, whatever its state says.
+      if (this._actPackageHash) {
+        const peerStaged = typeof peer === 'object' && peer ? peer.staged : null;
+        if (peerStaged !== this._actPackageHash) return;
+      }
     }
 
     // All peers ready → advance to SWITCH
@@ -660,7 +707,7 @@ export class JhilkeCoordinator extends EventEmitter {
       targetEpoch: this._actTargetEpoch,
     });
 
-    this.emit('act:state', { state: 'SWITCH', targetEpoch: this._actTargetEpoch });
+    this.emit('act:state', this._actPayload('SWITCH'));
   }
 
   /**

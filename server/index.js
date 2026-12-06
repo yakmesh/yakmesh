@@ -2514,7 +2514,26 @@ export class YakmeshNode {
       // rather than local assumption. Proposals predating window delivery
       // degrade to the tick-count watchdog inside jhilke.
       const consentCloseMs = this._pendingACTProposal?.consentCloseMs ?? null;
-      this.mesh.jhilke.beginACT(targetEpoch, epochBuffer, consentCloseMs);
+      // Transfer gate wiring: the round's package declares completion when the
+      // verified staging on disk binds THIS round's hash — the predicate reads
+      // disk truth (written only after byte-exact sha3 verification in the
+      // transfer machinery), so it survives restarts and cannot be faked by
+      // in-memory optimism. Rounds without a package pass null — no gate.
+      const roundPackageHash = this._pendingACTProposal?.packageHash ?? null;
+      const transferComplete = () => {
+        if (!roundPackageHash) return true;
+        try {
+          const stagedZip = join(import.meta.dirname, '..', 'data', 'pending-update', 'package.zip');
+          const offerPath = join(import.meta.dirname, '..', 'data', 'pending-update', 'offer.json');
+          if (!existsSync(stagedZip) || !existsSync(offerPath)) return false;
+          const offer = JSON.parse(readFileSync(offerPath, 'utf8'));
+          return offer.packageHash === roundPackageHash;
+        } catch { return false; }
+      };
+      this.mesh.jhilke.beginACT(targetEpoch, epochBuffer, consentCloseMs, {
+        packageHash: roundPackageHash,
+        transferComplete,
+      });
     }
   }
 
