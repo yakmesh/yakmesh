@@ -167,17 +167,30 @@ export class UpdateTransfer {
       type: MandalaMessageTypes.TME_SLICE,
       metadata: { ...encoded.metadata, streamId },
       slice: null,
-    }, { wire: 'lifeline' });
+    });
 
-    // FULL FLOW — consent is the authorization; no pacing, no rate limit.
-    // setImmediate yields are cooperative event-loop hygiene only (zero
-    // delay cost), keeping the node responsive while the flood dispatches.
-    // The lifeline wire is requested for the flood: bulk bytes belong on the
-    // direct kernel-TCP socket, not the userspace overlay — the overlay
-    // wedged under the round-17 flood (measured 2026-12-04: 903KB undrained
-    // receive queue, stale-socket replacement cycles, transfer death). When
-    // no lifeline is up, sendTo falls back to the primary wire unchanged.
+    // FULL FLOW — consent is the authorization. The flood rides the primary
+    // wire (the mandala path is the designed carrier), paced against socket
+    // drain: the overlay is userspace, and outrunning it wedges the wire —
+    // round-17 measured the death (903KB undrained queue, stale-socket
+    // replacement cycles); round-36 measured it again with crypto signing
+    // already exempted. bufferedAmount tracks what the kernel has not yet
+    // accepted; holding it shallow keeps the wire alive, and TCP flow
+    // control below that paces to the receiver's decrypt rate. The 1MB
+    // pause / 256KB resume hysteresis follows the established backlog
+    // threshold in mesh/network.js.
     for (let i = 0; i < encoded.slices.length; i++) {
+      const sock = this.mesh.peers?.get(requester)?.ws;
+      if (sock && (sock.bufferedAmount || 0) > 1048576) {
+        await new Promise((resolve) => {
+          const drain = setInterval(() => {
+            if (sock.readyState !== 1 || (sock.bufferedAmount || 0) < 262144) {
+              clearInterval(drain); clearTimeout(cap); resolve();
+            }
+          }, 5);
+          const cap = setTimeout(() => { clearInterval(drain); resolve(); }, 5000);
+        });
+      }
       this.mesh.sendTo(requester, {
         type: MandalaMessageTypes.TME_SLICE,
         // encode() already returns serialized wire-form slices
@@ -189,7 +202,7 @@ export class UpdateTransfer {
         // serializes because stream.slices holds RAW TemporalSlice objects
         // — the two stores differ by design.
         slice: encoded.slices[i],
-      }, { wire: 'lifeline' });
+      });
       if (i % 8 === 7) await new Promise(r => setImmediate(r));
     }
     jUpdate('serve dispatched', `to=${requester.slice(-8)} sha=${packageHash.slice(0, 12)} slices=${encoded.slices.length}`);
