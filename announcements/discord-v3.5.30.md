@@ -2,7 +2,7 @@
 
 This one climbed the hardest pitch yet: making an upgrade something the mesh *swears to*, not something that happens to it.
 
-**SARAI** — the upgrade system now has its name and its skin. Operator consent and round-arming seal as signed, witness-verified artifacts in the BATTO trail: the mesh records what it agreed to, not only where it landed. The supervisor gates every staged upgrade against that attested binding before it overlays — bytes injected during a power-off window are a refused overlay, not a silent execution.
+**SARAI** — the upgrade system now has its name and its skin. Operator consent and round-arming seal as signed, witness-verified artifacts in the BATO trail: the mesh records what it agreed to, not only where it landed. The supervisor gates every staged upgrade against that attested binding before it overlays — bytes injected during a power-off window are a refused overlay, not a silent execution.
 
 **The doctrine is sha3-256, end to end.** Zero residual SHA-256 in owned integrity machinery. The gate's minted certs are ECDSA P-384/SHA-384 — RSA is fully retired from locally minted truth.
 
