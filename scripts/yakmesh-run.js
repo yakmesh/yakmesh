@@ -106,7 +106,7 @@ function writeGenerationMarker(direction, sha) {
       direction,
       at: Date.now(),
       isoTime: new Date().toISOString(),
-      packageSha256: sha || null,
+      packageHash: sha || null,
     }, null, 2) + '\n');
     try { chmodSync(markerPath, 0o644); } catch { }
   } catch (err) {
@@ -167,10 +167,10 @@ function verifyStagingAgainstTrail(sha) {
     }
   } catch { return 'unattested'; }
   if (!latest) return 'unattested';
-  if (latest.packageSha256 !== sha) {
+  if (latest.packageHash !== sha) {
     throw new Error(
       `ATTESTATION MISMATCH — staged package does not match the operator-consent binding ` +
-      `(staged ${sha.slice(0, 16)}…, attested ${latest.packageSha256.slice(0, 16)}…). ` +
+      `(staged ${sha.slice(0, 16)}…, attested ${latest.packageHash.slice(0, 16)}…). ` +
       `Refusing overlay: possible cold-boot injection. Investigate data/pending-update before retrying.`
     );
   }
@@ -180,12 +180,12 @@ function verifyStagingAgainstTrail(sha) {
 
 function applyPendingUpdate() {
   const pkg = readFileSync(PKG);
-  const sha = createHash('sha256').update(pkg).digest('hex');
+  const sha = createHash('sha3-256').update(pkg).digest('hex');
 
   if (existsSync(OFFER)) {
     const offer = JSON.parse(readFileSync(OFFER, 'utf8'));
-    if (offer.packageSha256 && offer.packageSha256 !== sha) {
-      throw new Error(`staged package sha256 mismatch (got ${sha.slice(0, 16)}…, offer ${offer.packageSha256.slice(0, 16)}…) — refusing swap`);
+    if (offer.packageHash && offer.packageHash !== sha) {
+      throw new Error(`staged package sha256 mismatch (got ${sha.slice(0, 16)}…, offer ${offer.packageHash.slice(0, 16)}…) — refusing swap`);
     }
   }
 
@@ -331,7 +331,7 @@ function materializeBridgeCopy(srcPath) {
   const topDir = relRoot.split(/[\/\\]/)[0];
   const inTree = relRoot && !relRoot.startsWith('..') && topDir !== 'data';
   if (!inTree) return srcPath;   // operator/system binary outside the overlay — runs as-is
-  const sha = createHash('sha256').update(readFileSync(srcPath)).digest('hex').slice(0, 16);
+  const sha = createHash('sha3-256').update(readFileSync(srcPath)).digest('hex').slice(0, 16);
   const dir = join(DATA, 'bin');
   const dest = join(dir, `yakos-pq-bridge-${sha}${process.platform === 'win32' ? '.exe' : ''}`);
   mkdirSync(dir, { recursive: true });

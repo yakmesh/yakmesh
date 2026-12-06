@@ -6,7 +6,7 @@
  * Regenerate with: npm run build:docs
  * Source: website/docs/
  * 
- * @generated 2026-12-06T00:08:18.218Z
+ * @generated 2026-12-06T00:11:55.830Z
  * @module embedded-docs/bundle
  */
 
@@ -14,7 +14,7 @@
  * Master hash of the entire documentation bundle.
  * Computed as: SHA3-256(sorted individual file hashes joined)
  */
-export const BUNDLE_HASH = 'b940f7b54c20a48d32d8c433fdd8a2fc5a7b73dd3bfc2348a38e9b7db42aad5d';
+export const BUNDLE_HASH = 'ac3541106da5b868bba6c972caa48f89e37839c364972e809ecc31ad4096dfbc';
 
 /**
  * Version of the documentation bundle.
@@ -25,7 +25,7 @@ export const BUNDLE_VERSION = '3.5.30';
 /**
  * Build timestamp (ISO 8601)
  */
-export const BUNDLE_BUILT_AT = '2026-12-06T00:08:18.218Z';
+export const BUNDLE_BUILT_AT = '2026-12-06T00:11:55.830Z';
 
 /**
  * Index of all files in the documentation bundle.
@@ -369,8 +369,8 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "darshan.html": {
-    "hash": "8ada8d44735965b65ec1581352206ee17c9def1664a44783d076748778454f83",
-    "size": 54824,
+    "hash": "586d6fff15debd846c0411270a05254f2497693808c24f8478f99a015260b4fe",
+    "size": 54825,
     "contentType": "text/html; charset=utf-8"
   },
   "dharma.html": {
@@ -549,8 +549,8 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "sarai.html": {
-    "hash": "ab2a93206befad4389054eaa632e949da3747597c927913a38614d98e96d0277",
-    "size": 42622,
+    "hash": "5f3e2bd80dcf0811973eb6113150105256511e8f3237a2b8056436d5cdcfabdf",
+    "size": 42624,
     "contentType": "text/html; charset=utf-8"
   },
   "search-index.js": {

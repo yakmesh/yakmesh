@@ -727,7 +727,7 @@
       <section class="mb-12">
         <h2 class="text-2xl font-bold mb-4" id="announce">1. Announce — the Signed Proposal</h2>
         <p class="text-mountain-300 mb-4">
-          An upgrade begins when a node operator announces one: a proposal carrying the new build's codebase hash, a changelog, and the package's SHA-256 — signed with the announcer's Hourglass key and gossiped to the mesh. Only pinned, trusted announcers can propose; the mesh rejects unsigned or untrusted proposals before they propagate.
+          An upgrade begins when a node operator announces one: a proposal carrying the new build's codebase hash, a changelog, and the package's SHA3-256 — signed with the announcer's Hourglass key and gossiped to the mesh. Only pinned, trusted announcers can propose; the mesh rejects unsigned or untrusted proposals before they propagate.
         </p>
         <p class="text-mountain-300 mb-4">
           Because the network fingerprint derives from the codebase, the proposal is a statement of identity: <em>this is what we would become</em>. Nodes evaluate it as a governance question, not a software update.
@@ -759,7 +759,7 @@
           Consenting nodes fetch the package <em>from the mesh itself</em> — no CDN, no download server, no external dependency. The announcer encodes the package into <a href="advanced-systems.html" class="theme-accent">TME temporal slices</a>: hash-chained, self-authenticating fragments that ride the direct lifeline wire between peers.
         </p>
         <p class="text-mountain-300 mb-4">
-          The transfer machinery is engineered for hostile reality: lost slices are healed by reconstruction requests, the assembled package is verified byte-exact against the SHA-256 inside the signed proposal, and anything that fails verification is refused before staging. In the first production validation, a 36&nbsp;MB package crossed the mesh in 17 seconds.
+          The transfer machinery is engineered for hostile reality: lost slices are healed by reconstruction requests, the assembled package is verified byte-exact against the SHA3-256 inside the signed proposal, and anything that fails verification is refused before staging. In the first production validation, a 36&nbsp;MB package crossed the mesh in 17 seconds.
         </p>
       </section>
 

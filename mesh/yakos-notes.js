@@ -185,7 +185,7 @@ const _notifiedOffers = new Set();
 const _offerNoteIds = new Map();
 
 function _offerKey(offer) {
-  return offer?.packageSha256 || offer?.newCodeHash || offer?.changelog || null;
+  return offer?.packageHash || offer?.newCodeHash || offer?.changelog || null;
 }
 
 /**
@@ -220,13 +220,13 @@ export async function resolveUpgradeOfferNote(offer) {
  */
 export async function notifyUpgradeOffer(offer, { apiPort = 3080 } = {}) {
   if (!offer) return false;
-  const key = offer.packageSha256 || offer.newCodeHash || offer.changelog;
+  const key = offer.packageHash || offer.newCodeHash || offer.changelog;
   if (!key || _notifiedOffers.has(key)) return false;
 
   const trusted = offer.announcerPinned || (offer.announcerTrust?.level ?? offer.announcerTrust ?? 0) >= 2;
   const sigState = offer.signatureValid === true ? 'VERIFIED'
     : offer.signatureValid === false ? 'INVALID' : 'unverifiable';
-  const hashShort = String(offer.newCodeHash || offer.packageSha256 || '').slice(0, 12) || 'unknown';
+  const hashShort = String(offer.newCodeHash || offer.packageHash || '').slice(0, 12) || 'unknown';
 
   const summary = `NETWORK UPGRADE — consent required (${hashShort})`;
   const body = [

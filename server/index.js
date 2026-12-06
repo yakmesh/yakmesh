@@ -2007,7 +2007,7 @@ export class YakmeshNode {
         networkId: this.genesisNetwork?.networkId || null,
         generation: marker.generation,
         direction: marker.direction,
-        packageSha256: marker.packageSha256 || null,
+        packageHash: marker.packageHash || null,
         epoch: getCanonicalEpoch(),
         persistentId: this.identity?.getPersistentId?.() || null,
         nodeId: this.identity?.identity?.nodeId || null,
@@ -2052,7 +2052,7 @@ export class YakmeshNode {
    */
   /**
    * Seal the operator-consent attestation — the sovereign act crystallized.
-   * Binds packageSha256 of the accepted offer: cold-boot verification reads
+   * Binds packageHash of the accepted offer: cold-boot verification reads
    * the trail and refuses staged bytes that do not match this binding.
    */
   async _sealConsentArtifact(targetEpoch) {
@@ -2061,14 +2061,14 @@ export class YakmeshNode {
       return;
     }
     const offer = this._acceptedUpgrade || this._pendingUpgradeOffer || {};
-    if (!offer.packageSha256) {
+    if (!offer.packageHash) {
       log.warn('ATTEST: no package binding on the offer — consent attestation skipped', { targetEpoch });
       return;
     }
     const artifact = await createAttestationArtifact('upgrade:consent', {
       artifactType: 'upgrade:consent',
       targetEpoch,
-      packageSha256: offer.packageSha256,
+      packageHash: offer.packageHash,
       newCodeHash: offer.newCodeHash || '0'.repeat(64),
       consentedAt: new Date().toISOString(),
       persistentId: this.identity.getPersistentId?.() || null,
@@ -2081,7 +2081,7 @@ export class YakmeshNode {
       appendFileSync(join(import.meta.dirname, '..', 'data', 'trail-artifacts.jsonl'),
         JSON.stringify(artifact) + '\n');
       log.warn('ATTEST: operator consent sealed into trail', {
-        targetEpoch, binding: offer.packageSha256.slice(0, 16) + '…',
+        targetEpoch, binding: offer.packageHash.slice(0, 16) + '…',
       });
     } catch (e) { log.error('ATTEST: trail journal append failed', { error: e.message }); }
   }
@@ -2093,12 +2093,12 @@ export class YakmeshNode {
   async _sealRoundArmedArtifact(targetEpoch) {
     if (!await avothBridge.isAvailable()) return;
     const offer = this._acceptedUpgrade || this._pendingUpgradeOffer || {};
-    if (!offer.packageSha256) return;
+    if (!offer.packageHash) return;
     const peers = [...(this.mesh?.jhilke?._actPeerStates?.keys() || [])];
     const artifact = await createAttestationArtifact('upgrade:round-armed', {
       artifactType: 'upgrade:round-armed',
       targetEpoch,
-      packageSha256: offer.packageSha256,
+      packageHash: offer.packageHash,
       consentingPeers: peers,
       consentCloseMs: this._pendingACTProposal?.consentCloseMs ?? 0,
       armedAt: new Date().toISOString(),
@@ -2314,7 +2314,7 @@ export class YakmeshNode {
     // closed its window. A re-gossiped duplicate must not re-prompt:
     // reject is terminal, not a snooze. (Abstain, by contrast, keeps the
     // door open deliberately.)
-    const offerKey = data.packageSha256 || data.newCodeHash || data.changelog;
+    const offerKey = data.packageHash || data.newCodeHash || data.changelog;
     if (offerKey && this._rejectedOffers?.has(offerKey)) {
       log.info('UPDATE: offer already rejected by operator — not re-surfacing', {
         proposer: peerTag(origin),
@@ -2435,7 +2435,7 @@ export class YakmeshNode {
       effectiveTime: p.effectiveTime || null,
       sourceUrl: p.sourceUrl || null,
       epoch: p.epoch ?? null,
-      packageSha256: p.packageSha256 || null,
+      packageHash: p.packageHash || null,
       packageSize: p.packageSize || null,
     });
   }
@@ -2477,7 +2477,7 @@ export class YakmeshNode {
     // ATTESTATION (2026-12-05 design): the operator's accept is a witnessed
     // sovereign act — it must be RECORDED as what it was, not evaporate with
     // the process. Sealed here, journaled to the trail, verifiable at cold
-    // boot: the packageSha256 binding is what the power-off-window trojan
+    // boot: the packageHash binding is what the power-off-window trojan
     // cannot match and cannot forge.
     if (vote === 'accept') {
       this._sealConsentArtifact(targetEpoch).catch(err =>
@@ -2551,9 +2551,9 @@ export class YakmeshNode {
     // finished fetching it, do NOT exit — the supervisor would find no
     // staged zip and we'd respawn on the old network, alone.
     const stagedZip = join(import.meta.dirname, '..', 'data', 'pending-update', 'package.zip');
-    if (this._acceptedUpgrade?.packageSha256 && !existsSync(stagedZip)) {
+    if (this._acceptedUpgrade?.packageHash && !existsSync(stagedZip)) {
       log.error('ACT: aborting execute — consented package not staged yet', {
-        sha256: this._acceptedUpgrade.packageSha256.slice(0, 16),
+        hash: this._acceptedUpgrade.packageHash.slice(0, 16),
       });
       return;
     }
@@ -4372,10 +4372,10 @@ export class YakmeshNode {
    */
   async _fetchAcceptedPackage() {
     const offer = this._acceptedUpgrade;
-    if (!offer?.packageSha256 || !this.updateTransfer) return;
-    if (this.updateTransfer.hasPackage(offer.packageSha256)) {
+    if (!offer?.packageHash || !this.updateTransfer) return;
+    if (this.updateTransfer.hasPackage(offer.packageHash)) {
       // We already have it staged (e.g. we are the announcer)
-      const src = join(import.meta.dirname, '..', 'data', 'packages', `${offer.packageSha256}.zip`);
+      const src = join(import.meta.dirname, '..', 'data', 'packages', `${offer.packageHash}.zip`);
       const dest = join(import.meta.dirname, '..', 'data', 'pending-update', 'package.zip');
       await mkdir(join(import.meta.dirname, '..', 'data', 'pending-update'), { recursive: true });
       writeFileSync(dest, readFileSync(src));
@@ -4384,7 +4384,7 @@ export class YakmeshNode {
       writeFileSync(
         join(import.meta.dirname, '..', 'data', 'pending-update', 'offer.json'),
         JSON.stringify({
-          packageSha256: offer.packageSha256,
+          packageHash: offer.packageHash,
           size: statSync(src).size,
           newCodeHash: offer.newCodeHash,
           announcerPersistentId: offer.announcerPersistentId,
@@ -4392,14 +4392,14 @@ export class YakmeshNode {
         }, null, 2)
       );
       offer.status = 'downloaded';
-      log.info('UPDATE: package staged locally (self-serve)', { sha256: offer.packageSha256.slice(0, 12) });
+      log.info('UPDATE: package staged locally (self-serve)', { hash: offer.packageHash.slice(0, 12) });
       return;
     }
     try {
       log.warn('UPDATE: fetching package from announcer', {
-        from: peerTag(offer.announcer), sha256: offer.packageSha256.slice(0, 12),
+        from: peerTag(offer.announcer), hash: offer.packageHash.slice(0, 12),
       });
-      const res = await this.updateTransfer.fetchPackage(offer.announcer, offer.packageSha256);
+      const res = await this.updateTransfer.fetchPackage(offer.announcer, offer.packageHash);
       offer.status = 'downloaded';
       offer.downloadedAt = Date.now();
       // Persist the offer+hash so the restart-time swap consumer can
@@ -4407,7 +4407,7 @@ export class YakmeshNode {
       writeFileSync(
         join(import.meta.dirname, '..', 'data', 'pending-update', 'offer.json'),
         JSON.stringify({
-          packageSha256: res.packageSha256,
+          packageHash: res.packageHash,
           size: res.size,
           newCodeHash: offer.newCodeHash,
           announcerPersistentId: offer.announcerPersistentId,
@@ -4415,7 +4415,7 @@ export class YakmeshNode {
         }, null, 2)
       );
       log.warn('UPDATE: package verified + staged — awaiting ACT restart', {
-        sha256: res.packageSha256.slice(0, 12), size: res.size,
+        hash: res.packageHash.slice(0, 12), size: res.size,
       });
     } catch (err) {
       offer.status = 'fetch_failed';
@@ -6539,7 +6539,7 @@ export class YakmeshNode {
           const offerPath = join(import.meta.dirname, '..', 'data', 'pending-update', 'offer.json');
           const offer = existsSync(offerPath) ? JSON.parse(readFileSync(offerPath, 'utf8')) : {};
           stagedPackage = {
-            sha256: offer.packageSha256 || crypto.createHash('sha256').update(readFileSync(stagedZip)).digest('hex'),
+            packageHash: offer.packageHash || crypto.createHash('sha3-256').update(readFileSync(stagedZip)).digest('hex'),
             size: statSync(stagedZip).size,
             source: offer.source || 'unknown',
             stagedAt: offer.stagedAt || null,
@@ -6625,7 +6625,7 @@ export class YakmeshNode {
       if (packagePath) {
         try {
           const staged = await this.updateTransfer.stagePackage(packagePath);
-          proposal.packageSha256 = staged.packageSha256;
+          proposal.packageHash = staged.packageHash;
           proposal.packageSize = staged.packageSize;
         } catch (err) {
           return res.status(400).json({ error: `package staging failed: ${err.message}` });
@@ -6653,7 +6653,7 @@ export class YakmeshNode {
       // node is fingerprint-gated away from un-upgraded peers).
       // Announcing a package is the operator's explicit act = our own
       // consent: stage our copy and schedule the ACT proposal.
-      if (proposal.packageSha256) {
+      if (proposal.packageHash) {
         this._acceptedUpgrade = {
           ...proposal, announcer: this.identity.identity.nodeId,
           announcerPersistentId: proposal.announcerPersistentId,
@@ -6692,10 +6692,10 @@ export class YakmeshNode {
         this._consentACT(this._pendingACTProposal.targetEpoch, 'accept');
       }
       // Pull the package bytes from the announcer (verified end-to-end
-      // against the signed packageSha256) — staged for restart-time swap.
+      // against the signed packageHash) — staged for restart-time swap.
       this._fetchAcceptedPackage().catch(err =>
         log.error('UPDATE: package fetch failed', { error: err.message }));
-      res.json({ accepted: true, fetching: !!this._acceptedUpgrade.packageSha256 });
+      res.json({ accepted: true, fetching: !!this._acceptedUpgrade.packageHash });
     });
 
     // Ternary consent — the JHILKE grammar at the operator surface.
@@ -6732,7 +6732,7 @@ export class YakmeshNode {
     const rejectHandler = async (req, res) => {
       if (!isLoopback(req)) return res.status(403).json({ error: 'loopback only' });
       const had = !!this._pendingUpgradeOffer;
-      const key = this._pendingUpgradeOffer?.packageSha256
+      const key = this._pendingUpgradeOffer?.packageHash
         || this._pendingUpgradeOffer?.newCodeHash || null;
       if (key) {
         if (!this._rejectedOffers) this._rejectedOffers = new Set();
@@ -6807,17 +6807,17 @@ export class YakmeshNode {
           }
           mkdirSync(pendingDir, { recursive: true });
           writeFileSync(join(pendingDir, 'package.zip'), zipBuf);
-          const sha256 = crypto.createHash('sha256').update(zipBuf).digest('hex');
+          const pkgHash = crypto.createHash('sha3-256').update(zipBuf).digest('hex');
           writeFileSync(join(pendingDir, 'offer.json'), JSON.stringify({
-            packageSha256: sha256,
+            packageHash: pkgHash,
             size: zipBuf.length,
             source: 'manual-upload',
             stagedAt: new Date().toISOString(),
           }, null, 2));
           log.warn('UPDATE: manual package staged via dashboard', {
-            sha256: sha256.slice(0, 12), size: zipBuf.length, files: names.size,
+            hash: pkgHash.slice(0, 12), size: zipBuf.length, files: names.size,
           });
-          res.json({ staged: true, sha256, size: zipBuf.length, files: names.size });
+          res.json({ staged: true, packageHash: pkgHash, size: zipBuf.length, files: names.size });
         } catch (err) {
           res.status(400).json({ error: `stage failed: ${err.message}` });
         }
@@ -6832,7 +6832,7 @@ export class YakmeshNode {
       if (!existsSync(stagedZip)) {
         return res.status(404).json({ error: 'no staged package — POST /api/update/stage first' });
       }
-      const sha256 = crypto.createHash('sha256').update(readFileSync(stagedZip)).digest('hex');
+      const pkgHash = crypto.createHash('sha3-256').update(readFileSync(stagedZip)).digest('hex');
       const markerPath = join(import.meta.dirname, '..', 'data', 'act-restart.json');
       writeFileSync(markerPath, JSON.stringify({
         actVersion: 1,

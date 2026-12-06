@@ -30,7 +30,7 @@
  * is not a special case at all, it is healed by the same path.
  *
  * Wire protocol:
- *   fetcher → announcer:  update:fetch     {transferId, packageSha256}
+ *   fetcher → announcer:  update:fetch     {transferId, packageHash}
  *   announcer → fetcher:  TME_SLICE         metadata then slices (full flow)
  *   fetcher → announcer:  TME_RECONSTRUCT   {streamId, sequences:[...]}
  *   announcer → fetcher:  update:error      {transferId, error}
@@ -38,7 +38,7 @@
  * Integrity is layered: each slice self-verifies (temporalHash), the
  * chain proves ordering completeness (prevTemporalHash linkage), and the
  * fetcher verifies SHA-256 of the assembled package against the signed
- * proposal's packageSha256 — end-to-end, exact bytes or failure.
+ * proposal's packageHash — end-to-end, exact bytes or failure.
  */
 
 import { createHash } from 'node:crypto';
@@ -100,27 +100,27 @@ export class UpdateTransfer {
 
   /**
    * Stage a package for serving: copy into packageDir keyed by sha256.
-   * @returns {Promise<{packageSha256:string, packageSize:number}>}
+   * @returns {Promise<{packageHash:string, packageSize:number}>}
    */
   async stagePackage(filePath) {
     const bytes = await readFile(filePath);
-    const packageSha256 = createHash('sha256').update(bytes).digest('hex');
+    const packageHash = createHash('sha256').update(bytes).digest('hex');
     await mkdir(this.packageDir, { recursive: true });
-    const dest = join(this.packageDir, `${packageSha256}.zip`);
+    const dest = join(this.packageDir, `${packageHash}.zip`);
     if (!existsSync(dest)) await copyFile(filePath, dest);
-    return { packageSha256, packageSize: bytes.length };
+    return { packageHash, packageSize: bytes.length };
   }
 
-  hasPackage(packageSha256) {
-    return existsSync(join(this.packageDir, `${packageSha256}.zip`));
+  hasPackage(packageHash) {
+    return existsSync(join(this.packageDir, `${packageHash}.zip`));
   }
 
   _streamIdFor(transferId) {
     return `upx-${transferId}`;
   }
 
-  async _serve(transferId, requester, packageSha256) {
-    const file = join(this.packageDir, `${packageSha256}.zip`);
+  async _serve(transferId, requester, packageHash) {
+    const file = join(this.packageDir, `${packageHash}.zip`);
     if (!existsSync(file)) {
       this.mesh.sendTo(requester, {
         type: UPDATE_MSG.ERROR, transferId,
@@ -155,10 +155,10 @@ export class UpdateTransfer {
     cleanup.unref?.();
 
     log.info('UPDATE: serving package over TME', {
-      to: requester.slice(-8), sha256: packageSha256.slice(0, 12),
+      to: requester.slice(-8), sha256: packageHash.slice(0, 12),
       slices: encoded.slices.length, bytes: bytes.length,
     });
-    jUpdate('serve start', `to=${requester.slice(-8)} sha=${packageSha256.slice(0, 12)} slices=${encoded.slices.length} bytes=${bytes.length} substrate=tme`);
+    jUpdate('serve start', `to=${requester.slice(-8)} sha=${packageHash.slice(0, 12)} slices=${encoded.slices.length} bytes=${bytes.length} substrate=tme`);
 
     // Metadata first — the receiver initializes its stream from it. If it
     // is lost, restoration re-serves it: healing is the design, so no
@@ -192,7 +192,7 @@ export class UpdateTransfer {
       }, { wire: 'lifeline' });
       if (i % 8 === 7) await new Promise(r => setImmediate(r));
     }
-    jUpdate('serve dispatched', `to=${requester.slice(-8)} sha=${packageSha256.slice(0, 12)} slices=${encoded.slices.length}`);
+    jUpdate('serve dispatched', `to=${requester.slice(-8)} sha=${packageHash.slice(0, 12)} slices=${encoded.slices.length}`);
   }
 
   // ----------------------------------------------------------
@@ -202,15 +202,15 @@ export class UpdateTransfer {
   /**
    * Pull a package from a peer and verify it end-to-end.
    * @param {string} fromNodeId - announcer (or any peer staging the pkg)
-   * @param {string} packageSha256 - expected SHA-256 of the zip
-   * @returns {Promise<{path:string, packageSha256:string, size:number}>}
+   * @param {string} packageHash - expected SHA-256 of the zip
+   * @returns {Promise<{path:string, packageHash:string, size:number}>}
    */
-  fetchPackage(fromNodeId, packageSha256) {
+  fetchPackage(fromNodeId, packageHash) {
     return new Promise((resolve, reject) => {
       const transferId = randomBytes(8).toString('hex');
       const streamId = this._streamIdFor(transferId);
       const state = {
-        resolve, reject, fromNodeId, packageSha256,
+        resolve, reject, fromNodeId, packageHash,
         transferId, streamId,
         slices: new Map(),   // seq -> serialized slice
         totalSlices: null,
@@ -223,7 +223,7 @@ export class UpdateTransfer {
       // if they land before the stream's metadata does.
       this._streamBindings.set(streamId, transferId);
       this.mesh.sendTo(fromNodeId, {
-        type: UPDATE_MSG.FETCH, transferId, packageSha256,
+        type: UPDATE_MSG.FETCH, transferId, packageHash,
       });
     });
   }
@@ -238,7 +238,7 @@ export class UpdateTransfer {
     const have = st.slices.size;
     const highest = have ? Math.max(...st.slices.keys()) : -1;
     jUpdate(`fetch failed: ${error}`,
-      `from=${String(st.fromNodeId).slice(-8)} received=${have}/${st.totalSlices ?? '?'} highestSeq=${highest} sha=${st.packageSha256.slice(0, 12)} substrate=tme`);
+      `from=${String(st.fromNodeId).slice(-8)} received=${have}/${st.totalSlices ?? '?'} highestSeq=${highest} sha=${st.packageHash.slice(0, 12)} substrate=tme`);
     st.reject(new Error(`update fetch failed: ${error}`));
   }
 
@@ -267,14 +267,14 @@ export class UpdateTransfer {
       }
       const bytes = Buffer.concat(ordered);
       const actual = createHash('sha256').update(bytes).digest('hex');
-      if (actual !== st.packageSha256) {
+      if (actual !== st.packageHash) {
         throw new Error(`package hash mismatch: got ${actual.slice(0, 16)}…`);
       }
       await mkdir(this.stagingDir, { recursive: true });
       const path = join(this.stagingDir, 'package.zip');
       await writeFile(path, bytes);
       jUpdate('fetch complete', `from=${String(st.fromNodeId).slice(-8)} slices=${st.totalSlices} bytes=${bytes.length} sha=${actual.slice(0, 12)} substrate=tme`);
-      st.resolve({ path, packageSha256: actual, size: bytes.length });
+      st.resolve({ path, packageHash: actual, size: bytes.length });
     } catch (err) {
       st.reject(err);
     }
@@ -404,8 +404,8 @@ export class UpdateTransfer {
     if (!msg || typeof msg !== 'object') return;
 
     if (type === UPDATE_MSG.FETCH) {
-      if (!msg.transferId || !msg.packageSha256) return;
-      this._serve(msg.transferId, from, msg.packageSha256).catch((err) => {
+      if (!msg.transferId || !msg.packageHash) return;
+      this._serve(msg.transferId, from, msg.packageHash).catch((err) => {
         log.warn('UPDATE: serve failed', { error: err.message });
       });
       return;

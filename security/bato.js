@@ -227,7 +227,7 @@ export const ATTESTATION_SCHEMAS = Object.freeze({
   'upgrade:consent': Object.freeze([
     'artifactType',    // discriminator — signed, unforgeable
     'targetEpoch',     // canonical epoch of the round consented to
-    'packageSha256',   // THE binding — what the operator consented to, exactly
+    'packageHash',   // THE binding — what the operator consented to, exactly
     'newCodeHash',     // codebase hash of the accepted offer
     'consentedAt',     // ISO timestamp of the operator's act
     'persistentId',    // signer continuity identity
@@ -236,7 +236,7 @@ export const ATTESTATION_SCHEMAS = Object.freeze({
   'upgrade:round-armed': Object.freeze([
     'artifactType',
     'targetEpoch',
-    'packageSha256',
+    'packageHash',
     'consentingPeers', // sorted peer ids — the quorum evidence
     'consentCloseMs',  // the delivered window, as agreed
     'armedAt',         // ISO timestamp of quorum formation
@@ -275,7 +275,7 @@ export function validateAttestationStructure(artifact) {
     return { valid: false, reason: 'KEY_SET_MISMATCH' };
   }
   if (typeof artifact.targetEpoch !== 'number') return { valid: false, reason: 'TARGET_EPOCH_INVALID' };
-  if (typeof artifact.packageSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(artifact.packageSha256)) {
+  if (typeof artifact.packageHash !== 'string' || !/^[a-f0-9]{64}$/.test(artifact.packageHash)) {
     return { valid: false, reason: 'PACKAGE_SHA_INVALID' };
   }
   if (typeof artifact.persistentId !== 'string' || !artifact.persistentId) return { valid: false, reason: 'PERSISTENT_ID_INVALID' };
