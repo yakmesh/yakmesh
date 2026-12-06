@@ -252,7 +252,13 @@ export async function notifyUpgradeOffer(offer, { apiPort = 3080 } = {}) {
     summary,
     body,
     urgency: 2,
-    expire_ms: OFFER_EXPIRE_MS,
+    // Sticky until the operator acts (2026-12-06): the daemon natively
+    // never-expires urgency-2 notes — the old explicit 5-minute override
+    // dropped consent requests into the bay mid-round, which is why operators
+    // kept finding only stale bay notes to click. 0 = never expire; staleness
+    // is handled by round-bound keys (dead clicks refuse loudly) and by
+    // resolveUpgradeOfferNote when consent settles — not by disappearance.
+    expire_ms: 0,
     actions: ['accept', 'Accept upgrade', 'abstain', 'Abstain — decide later', 'reject', 'Reject'],
     exec: {
       // Round-bound consent (2026-12-06 sovereignty invariant): the action
