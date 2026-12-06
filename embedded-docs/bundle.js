@@ -6,7 +6,7 @@
  * Regenerate with: npm run build:docs
  * Source: website/docs/
  * 
- * @generated 2026-12-06T23:31:04.956Z
+ * @generated 2026-12-06T23:36:22.336Z
  * @module embedded-docs/bundle
  */
 
@@ -14,7 +14,7 @@
  * Master hash of the entire documentation bundle.
  * Computed as: SHA3-256(sorted individual file hashes joined)
  */
-export const BUNDLE_HASH = '0cf2eba05f4834d64be65cd8f9a4f24b99102a7216e286eed1a75397d34e96bd';
+export const BUNDLE_HASH = 'e3f5964304ddffb2ffe28e594e979b5b98716fba3007165eff1056eec9ec2d1b';
 
 /**
  * Version of the documentation bundle.
@@ -25,7 +25,7 @@ export const BUNDLE_VERSION = '3.5.30';
 /**
  * Build timestamp (ISO 8601)
  */
-export const BUNDLE_BUILT_AT = '2026-12-06T23:31:04.956Z';
+export const BUNDLE_BUILT_AT = '2026-12-06T23:36:22.336Z';
 
 /**
  * Index of all files in the documentation bundle.
@@ -54,8 +54,8 @@ export const FILE_INDEX = {
     "contentType": "application/octet-stream"
   },
   "act.html": {
-    "hash": "4d6adcb9b2bc573e5384ab31137d7d14fbfba6e9889bb47a9f2698aa71b133b6",
-    "size": 42991,
+    "hash": "74be8a30792aa7076f7e5779d2a8358c9a4bd351d6513e6a8751bc6f6f91e648",
+    "size": 42985,
     "contentType": "text/html; charset=utf-8"
   },
   "adapters.html": {
@@ -369,8 +369,8 @@ export const FILE_INDEX = {
     "contentType": "image/svg+xml"
   },
   "attestation.html": {
-    "hash": "ae2df0a0edc61df2ac026631a2dfcd6412a7a1eed8762011ce109c8a86c135e5",
-    "size": 38838,
+    "hash": "7291572fb5f73c0f8a7d783fe88ed58113b4ecf7a3357274bd8391477e580135",
+    "size": 38848,
     "contentType": "text/html; charset=utf-8"
   },
   "bato.html": {
@@ -429,8 +429,8 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "echo-challenge.html": {
-    "hash": "d03815c3f3a134a42fede74017e885460511f66bffc3e2f7a145ef175e8c312e",
-    "size": 39285,
+    "hash": "9f370ffe8ca0bc878e55637fffaff6505fea0caeec9017ae17027cb0379da45d",
+    "size": 39301,
     "contentType": "text/html; charset=utf-8"
   },
   "favicon.ico": {
@@ -644,8 +644,8 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "tme.html": {
-    "hash": "34c6c3275f853f20ac0882523ba0134d0bbc3fe99930d6ba643dd3dccfa0a89e",
-    "size": 38794,
+    "hash": "dc875c010accf2ecdd0f6c96e7d43238538446cce5e596e45fd71d8864cf3622",
+    "size": 38788,
     "contentType": "text/html; charset=utf-8"
   },
   "tools/build-search-index.mjs": {
