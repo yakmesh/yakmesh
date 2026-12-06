@@ -108,4 +108,4 @@ if (missing.length) {
 console.log(`OK: all ${manifest.files.length} manifest files present in zip`);
 EOF
 
-sha256sum "$OUT" | awk '{print "== package: " $1 "  " $2}'
+node --input-type=module -e "import{createHash}from'crypto';import{readFileSync}from'fs';console.log('== package: '+createHash('sha3-256').update(readFileSync(process.argv[1])).digest('hex')+'  '+process.argv[1])" "$OUT"
