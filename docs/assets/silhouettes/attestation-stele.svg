@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMax slice">
+  <defs>
+    <linearGradient id="attDusk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#191423"/>
+      <stop offset="58%" stop-color="#2a1f2e"/>
+      <stop offset="100%" stop-color="#3d2a2a"/>
+    </linearGradient>
+    <radialGradient id="sealGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fb923c" stop-opacity="0.6"/>
+      <stop offset="55%" stop-color="#ea580c" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#ea580c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- DUSK — the epoch closing, memory hardening -->
+  <rect x="0" y="0" width="1920" height="1080" fill="url(#attDusk)"/>
+
+  <!-- low sun freezing at the horizon line -->
+  <circle cx="960" cy="700" r="260" fill="url(#sealGlow)"/>
+  <circle cx="960" cy="700" r="38" fill="#fdba74" opacity="0.85"/>
+
+  <!-- ranges -->
+  <polygon points="0,660 300,520 600,640 900,500 1220,640 1520,540 1920,620 1920,1080 0,1080" fill="#1e1a26" opacity="0.95"/>
+  <polygon points="0,780 340,660 700,770 1060,650 1420,760 1920,690 1920,1080 0,1080" fill="#25202e"/>
+
+  <!-- the trail passing the stones -->
+  <polygon points="0,920 480,880 960,900 1440,875 1920,910 1920,1080 0,1080" fill="#1a1620"/>
+  <path d="M120,1080 L700,940 L1120,1000 L1620,910" stroke="#4a3a2e" stroke-width="12" fill="none" opacity="0.5" stroke-linecap="round"/>
+
+  <!-- WITNESS STELE — five stones along the trail, each bearing a seal -->
+  <g>
+    <!-- stele 1 -->
+    <rect x="640" y="770" width="54" height="150" rx="7" fill="#2e2836"/>
+    <circle cx="667" cy="812" r="16" fill="none" stroke="#fb923c" stroke-width="3" opacity="0.9"/>
+    <circle cx="667" cy="812" r="6" fill="#fb923c" opacity="0.9"/>
+    <!-- stele 2, taller — an elder witness -->
+    <rect x="800" y="720" width="62" height="200" rx="8" fill="#332c3c"/>
+    <circle cx="831" cy="772" r="18" fill="none" stroke="#fb923c" stroke-width="3.5"/>
+    <circle cx="831" cy="772" r="7" fill="#fb923c"/>
+    <!-- stele 3 — the epoch stone, center, tallest -->
+    <rect x="960" y="680" width="70" height="240" rx="9" fill="#3a3145"/>
+    <circle cx="995" cy="742" r="21" fill="none" stroke="#fdba74" stroke-width="4"/>
+    <circle cx="995" cy="742" r="8" fill="#fdba74"/>
+    <circle cx="995" cy="742" r="52" fill="url(#sealGlow)"/>
+    <!-- stele 4 -->
+    <rect x="1120" y="730" width="58" height="186" rx="8" fill="#332c3c"/>
+    <circle cx="1149" cy="778" r="17" fill="none" stroke="#fb923c" stroke-width="3"/>
+    <circle cx="1149" cy="778" r="6.5" fill="#fb923c"/>
+    <!-- stele 5 -->
+    <rect x="1260" y="782" width="50" height="140" rx="7" fill="#2e2836"/>
+    <circle cx="1285" cy="820" r="15" fill="none" stroke="#fb923c" stroke-width="3" opacity="0.9"/>
+    <circle cx="1285" cy="820" r="5.5" fill="#fb923c" opacity="0.9"/>
+  </g>
+
+  <!-- epoch rings freezing outward from the center stone -->
+  <g fill="none" stroke="#fb923c" opacity="0.35">
+    <ellipse cx="995" cy="930" rx="150" ry="14" stroke-width="2"/>
+    <ellipse cx="995" cy="930" rx="260" ry="22" stroke-width="1.4" opacity="0.7"/>
+    <ellipse cx="995" cy="930" rx="390" ry="30" stroke-width="1" opacity="0.45"/>
+  </g>
+
+  <!-- foreground -->
+  <polygon points="0,1000 460,960 920,990 1400,955 1920,995 1920,1080 0,1080" fill="#120e18"/>
+</svg>

@@ -54,7 +54,48 @@
 <!--
   Yakmesh Docs Icon Sprite Sheet
   24×24 viewBox — stroke/fill set via .doc-icon CSS
-  Usage: <svg class="doc-icon"><use href="#icon-name"/></svg>
+  Usage: <svg class="doc-icon"><use href="#icon-name"/>
+<!-- ACT — coordinated instant: three nodes converge on one epoch point -->
+<symbol id="icon-act" viewBox="0 0 24 24">
+  <circle cx="5" cy="5" r="2"/>
+  <circle cx="19" cy="5" r="2"/>
+  <circle cx="12" cy="19" r="2"/>
+  <path d="M6.5 6.5L10.6 10.6"/>
+  <path d="M17.5 6.5L13.4 10.6"/>
+  <path d="M12 17v-4.5"/>
+  <circle cx="12" cy="12" r="1.6" fill="currentColor"/>
+</symbol>
+
+<!-- ATTESTATION — the witness seal pressed on the record -->
+<symbol id="icon-attestation" viewBox="0 0 24 24">
+  <path d="M4 19.5A2.5 2.5 0 016.5 17H20"/>
+  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>
+  <circle cx="13" cy="10" r="3.2"/>
+  <circle cx="13" cy="10" r="1" fill="currentColor"/>
+  <line x1="8" y1="16" x2="18" y2="16"/>
+</symbol>
+
+<!-- ECHO-CHALLENGE — the pulse out, the timed return -->
+<symbol id="icon-echo-challenge" viewBox="0 0 24 24">
+  <path d="M3 17Q12 4 21 17"/>
+  <path d="M21 19Q12 8 3 19" stroke-dasharray="2.5 2"/>
+  <circle cx="3" cy="18" r="1.6" fill="currentColor"/>
+  <circle cx="21" cy="18" r="1.6" fill="currentColor"/>
+  <circle cx="12" cy="9" r="1.9"/>
+  <line x1="12" y1="9" x2="12" y2="7.6"/>
+</symbol>
+
+<!-- TME — time as the redundancy dimension: slices falling through the hourglass -->
+<symbol id="icon-tme" viewBox="0 0 24 24">
+  <path d="M5 3h14"/>
+  <path d="M5 21h14"/>
+  <path d="M6 3c0 4 4.5 5.5 6 8-1.5 2.5-6 4-6 8"/>
+  <path d="M18 3c0 4-4.5 5.5-6 8 1.5 2.5 6 4 6 8"/>
+  <line x1="10.2" y1="14.5" x2="13.8" y2="14.5" stroke-width="1.4"/>
+  <line x1="9.4" y1="17" x2="14.6" y2="17" stroke-width="1.4"/>
+  <circle cx="12" cy="7" r="1" fill="currentColor"/>
+</symbol>
+</svg>
 -->
 
 <!-- ═══ GUIDES ═══ -->
@@ -637,6 +678,47 @@
   <circle cx="17" cy="2" r="1" fill="currentColor"/>
 </symbol>
 
+
+<!-- ACT — coordinated instant: three nodes converge on one epoch point -->
+<symbol id="icon-act" viewBox="0 0 24 24">
+  <circle cx="5" cy="5" r="2"/>
+  <circle cx="19" cy="5" r="2"/>
+  <circle cx="12" cy="19" r="2"/>
+  <path d="M6.5 6.5L10.6 10.6"/>
+  <path d="M17.5 6.5L13.4 10.6"/>
+  <path d="M12 17v-4.5"/>
+  <circle cx="12" cy="12" r="1.6" fill="currentColor"/>
+</symbol>
+
+<!-- ATTESTATION — the witness seal pressed on the record -->
+<symbol id="icon-attestation" viewBox="0 0 24 24">
+  <path d="M4 19.5A2.5 2.5 0 016.5 17H20"/>
+  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/>
+  <circle cx="13" cy="10" r="3.2"/>
+  <circle cx="13" cy="10" r="1" fill="currentColor"/>
+  <line x1="8" y1="16" x2="18" y2="16"/>
+</symbol>
+
+<!-- ECHO-CHALLENGE — the pulse out, the timed return -->
+<symbol id="icon-echo-challenge" viewBox="0 0 24 24">
+  <path d="M3 17Q12 4 21 17"/>
+  <path d="M21 19Q12 8 3 19" stroke-dasharray="2.5 2"/>
+  <circle cx="3" cy="18" r="1.6" fill="currentColor"/>
+  <circle cx="21" cy="18" r="1.6" fill="currentColor"/>
+  <circle cx="12" cy="9" r="1.9"/>
+  <line x1="12" y1="9" x2="12" y2="7.6"/>
+</symbol>
+
+<!-- TME — time as the redundancy dimension: slices falling through the hourglass -->
+<symbol id="icon-tme" viewBox="0 0 24 24">
+  <path d="M5 3h14"/>
+  <path d="M5 21h14"/>
+  <path d="M6 3c0 4 4.5 5.5 6 8-1.5 2.5-6 4-6 8"/>
+  <path d="M18 3c0 4-4.5 5.5-6 8 1.5 2.5 6 4 6 8"/>
+  <line x1="10.2" y1="14.5" x2="13.8" y2="14.5" stroke-width="1.4"/>
+  <line x1="9.4" y1="17" x2="14.6" y2="17" stroke-width="1.4"/>
+  <circle cx="12" cy="7" r="1" fill="currentColor"/>
+</symbol>
 </svg>
 <!-- YAKMESH-ICON-SPRITE-END -->
 <a href="#mainContent" class="skip-link">Skip to main content</a>
@@ -658,10 +740,10 @@
       <li><a href="yak-protocol.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-yak"/></svg> <span>YAK://</span></a></li>
       <li><a href="annex.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-annex"/></svg> <span>ANNEX</span></a></li>
       <li><a href="jhilke.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-jhilke"/></svg> <span>JHILKE</span></a></li>
-      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>ACT</span></a></li>
-      <li><a href="attestation.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>Attestation</span></a></li>
-      <li><a href="echo-challenge.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>Echo Challenge</span></a></li>
-      <li><a href="tme.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>TME</span></a></li>
+      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT</span></a></li>
+      <li><a href="attestation.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-attestation"/></svg> <span>Attestation</span></a></li>
+      <li><a href="echo-challenge.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-echo-challenge"/></svg> <span>Echo Challenge</span></a></li>
+      <li><a href="tme.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-tme"/></svg> <span>TME</span></a></li>
       <li><a href="nakpak.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-nakpak"/></svg> <span>NAKPAK</span></a></li>
       <li><a href="namche.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-namche"/></svg> <span>NAMCHE</span></a></li>
       <li><a href="doko.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-doko"/></svg> <span>DOKO</span></a></li>
@@ -1364,7 +1446,7 @@ const pattern = trackDisagreementPattern(history, 'abc123', analysis);
       </section>
 
             <!-- Journey Navigation -->
-                                                                                                                                                                                                                                                                              <div class="border-t border-mountain-700 mt-12 pt-8">
+                                                                                                                                                                                                                                                                                    <div class="border-t border-mountain-700 mt-12 pt-8">
         <h2 class="text-xl font-bold mb-6">Continue the Journey</h2>
         <div class="flex flex-col sm:flex-row gap-4">
           <a href="ypc27.html" class="flex-1 block bg-mountain-800 border border-mountain-700 rounded-xl p-4 hover:border-theme-accent transition group">

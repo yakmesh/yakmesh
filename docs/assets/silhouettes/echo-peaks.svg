@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMax slice">
+  <defs>
+    <linearGradient id="echoSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0c1626"/>
+      <stop offset="60%" stop-color="#122334"/>
+      <stop offset="100%" stop-color="#173242"/>
+    </linearGradient>
+    <radialGradient id="pulseGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.65"/>
+      <stop offset="55%" stop-color="#0284c7" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- SKY -->
+  <rect x="0" y="0" width="1920" height="1080" fill="url(#echoSky)"/>
+  <g fill="#dcecf5" opacity="0.5">
+    <circle cx="240" cy="110" r="1.3"/><circle cx="560" cy="70" r="1.1"/>
+    <circle cx="900" cy="130" r="1.4"/><circle cx="1240" cy="80" r="1.2"/>
+    <circle cx="1580" cy="120" r="1.3"/>
+  </g>
+
+  <!-- TWO PEAKS facing each other across the valley -->
+  <polygon points="0,1080 0,640 200,500 420,700 520,1080" fill="#1a2937"/>
+  <polygon points="1920,1080 1920,640 1720,500 1500,700 1400,1080" fill="#1a2937"/>
+  <!-- snow/light caps -->
+  <polygon points="200,500 260,552 230,560 200,540 170,560 148,548" fill="#d8e8f0" opacity="0.8"/>
+  <polygon points="1720,500 1780,552 1750,560 1720,540 1690,560 1668,548" fill="#d8e8f0" opacity="0.8"/>
+
+  <!-- valley floor -->
+  <polygon points="0,900 480,860 960,880 1440,855 1920,895 1920,1080 0,1080" fill="#14222e"/>
+
+  <!-- THE CHALLENGE PULSE — one arc peak to peak -->
+  <path d="M200,520 Q960,240 1720,520" stroke="#38bdf8" stroke-width="3.5" fill="none" opacity="0.9"/>
+  <!-- the returning echo, slightly offset in time -->
+  <path d="M1720,540 Q960,300 200,540" stroke="#7dd3fc" stroke-width="2" fill="none" opacity="0.5" stroke-dasharray="10 8"/>
+
+  <!-- pulse points at both summits -->
+  <circle cx="200" cy="520" r="90" fill="url(#pulseGlow)"/>
+  <circle cx="1720" cy="520" r="90" fill="url(#pulseGlow)"/>
+  <circle cx="200" cy="518" r="8" fill="#7dd3fc"/>
+  <circle cx="1720" cy="518" r="8" fill="#7dd3fc"/>
+
+  <!-- the measured instant — a clockface mid-arc, the challenger's stopwatch -->
+  <g transform="translate(960,330)">
+    <circle r="34" fill="#0e1c2a" stroke="#38bdf8" stroke-width="3"/>
+    <line x1="0" y1="0" x2="0" y2="-22" stroke="#7dd3fc" stroke-width="3" stroke-linecap="round"/>
+    <line x1="0" y1="0" x2="15" y2="8" stroke="#7dd3fc" stroke-width="2.4" stroke-linecap="round"/>
+    <circle r="3.5" fill="#7dd3fc"/>
+    <circle r="70" fill="url(#pulseGlow)" opacity="0.5"/>
+  </g>
+
+  <!-- ranged wavefronts rippling down the valley — latency made visible -->
+  <g stroke="#38bdf8" fill="none" opacity="0.3">
+    <path d="M600,820 Q960,780 1320,820" stroke-width="1.6"/>
+    <path d="M680,870 Q960,835 1240,870" stroke-width="1.2" opacity="0.7"/>
+    <path d="M760,915 Q960,885 1160,915" stroke-width="1" opacity="0.5"/>
+  </g>
+
+  <!-- foreground -->
+  <polygon points="0,990 420,950 900,980 1400,945 1920,985 1920,1080 0,1080" fill="#0d1822"/>
+</svg>

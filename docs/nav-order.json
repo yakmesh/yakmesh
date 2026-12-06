@@ -71,28 +71,28 @@
     {
       "file": "act.html",
       "icon": "\ud83e\udd1d",
-      "svgIcon": "rocket",
+      "svgIcon": "act",
       "title": "ACT",
       "description": "AGUWA Coordinated Transition \u2014 the round protocol by which the mesh agrees on a moment, and keeps it."
     },
     {
       "file": "attestation.html",
       "icon": "\u270d\ufe0f",
-      "svgIcon": "rocket",
+      "svgIcon": "attestation",
       "title": "Attestation",
       "description": "Signed witness statements, counted honestly \u2014 the mesh's memory is written by witnesses, never by claimants."
     },
     {
       "file": "echo-challenge.html",
       "icon": "\ud83d\udce1",
-      "svgIcon": "rocket",
+      "svgIcon": "echo-challenge",
       "title": "Echo Challenge",
       "description": "Peer-measured compute conformance \u2014 the challenger holds the stopwatch."
     },
     {
       "file": "tme.html",
       "icon": "\u23f3",
-      "svgIcon": "rocket",
+      "svgIcon": "tme",
       "title": "TME",
       "description": "Temporal Mesh Encoding \u2014 erasure coding across time, on clocks the whole mesh shares."
     },

@@ -294,6 +294,26 @@ body.sidebar-narrow::after {
   background-image: url('assets/silhouettes/sarai-ascent.svg');
 }
 
+/* ACT — night valley, five beacons firing on one epoch */
+[data-theme="act"] body::after {
+  background-image: url('assets/silhouettes/act-beacons.svg');
+}
+
+/* ATTESTATION — witness stele freezing into epoch rings */
+[data-theme="attestation"] body::after {
+  background-image: url('assets/silhouettes/attestation-stele.svg');
+}
+
+/* ECHO-CHALLENGE — the pulse across the valley, the challenger's clock mid-arc */
+[data-theme="echo"] body::after {
+  background-image: url('assets/silhouettes/echo-peaks.svg');
+}
+
+/* TME — time-terraced valley, the stream encoded across slices */
+[data-theme="tme"] body::after {
+  background-image: url('assets/silhouettes/tme-terraces.svg');
+}
+
 /* SEVA - Offering hands, selfless compute sharing */
 [data-theme="seva"] body::after {
   background-image: url('assets/silhouettes/seva-hands.svg');
@@ -625,6 +645,10 @@ pre[class*="language-"] {
 }
 [data-theme="bato"] { --theme-accent: #cdee69; }
 [data-theme="sarai"] { --theme-accent: #f5b942; }
+[data-theme="act"] { --theme-accent: #34d399; --theme-glow: rgba(52, 211, 153, 0.3); }
+[data-theme="attestation"] { --theme-accent: #fb923c; --theme-glow: rgba(251, 146, 60, 0.3); }
+[data-theme="echo"] { --theme-accent: #38bdf8; --theme-glow: rgba(56, 189, 248, 0.3); }
+[data-theme="tme"] { --theme-accent: #c084fc; --theme-glow: rgba(192, 132, 252, 0.3); }
 
 /* SEVA - Emerald hands, selfless compute sharing */
 [data-theme="seva"] {
