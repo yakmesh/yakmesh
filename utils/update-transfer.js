@@ -2,7 +2,7 @@
  * UPDATE TRANSFER — consented upgrade delivery over TME
  *
  * The "get the bytes" half of the update pipeline. An announcer stages
- * packages under data/packages/<sha256>.zip; a node that has opted in
+ * packages under data/packages/<hash>.zip; a node that has opted in
  * (operator accepted the offer) pulls it from the announcer.
  *
  * ARCHITECTURE (2026-12-03 rewrite — design-intent correction):
@@ -37,7 +37,7 @@
  *
  * Integrity is layered: each slice self-verifies (temporalHash), the
  * chain proves ordering completeness (prevTemporalHash linkage), and the
- * fetcher verifies SHA-256 of the assembled package against the signed
+ * fetcher verifies SHA3-256 of the assembled package against the signed
  * proposal's packageHash — end-to-end, exact bytes or failure.
  */
 
@@ -73,7 +73,7 @@ export class UpdateTransfer {
    * @param {Object} opts
    * @param {Object} opts.mesh       - MandalaNetwork (sendTo + on)
    * @param {Object} opts.tmeEncoder - TemporalMeshEncoder (the mesh's instance)
-   * @param {string} opts.packageDir - dir holding staged <sha256>.zip files
+   * @param {string} opts.packageDir - dir holding staged <hash>.zip files
    * @param {string} opts.stagingDir - dir for fetched pending-update pkg
    */
   constructor({ mesh, tmeEncoder, packageDir, stagingDir }) {
@@ -99,12 +99,12 @@ export class UpdateTransfer {
   // ----------------------------------------------------------
 
   /**
-   * Stage a package for serving: copy into packageDir keyed by sha256.
+   * Stage a package for serving: copy into packageDir keyed by sha3-256.
    * @returns {Promise<{packageHash:string, packageSize:number}>}
    */
   async stagePackage(filePath) {
     const bytes = await readFile(filePath);
-    const packageHash = createHash('sha256').update(bytes).digest('hex');
+    const packageHash = createHash('sha3-256').update(bytes).digest('hex');
     await mkdir(this.packageDir, { recursive: true });
     const dest = join(this.packageDir, `${packageHash}.zip`);
     if (!existsSync(dest)) await copyFile(filePath, dest);
@@ -155,7 +155,7 @@ export class UpdateTransfer {
     cleanup.unref?.();
 
     log.info('UPDATE: serving package over TME', {
-      to: requester.slice(-8), sha256: packageHash.slice(0, 12),
+      to: requester.slice(-8), hash: packageHash.slice(0, 12),
       slices: encoded.slices.length, bytes: bytes.length,
     });
     jUpdate('serve start', `to=${requester.slice(-8)} sha=${packageHash.slice(0, 12)} slices=${encoded.slices.length} bytes=${bytes.length} substrate=tme`);
@@ -202,7 +202,7 @@ export class UpdateTransfer {
   /**
    * Pull a package from a peer and verify it end-to-end.
    * @param {string} fromNodeId - announcer (or any peer staging the pkg)
-   * @param {string} packageHash - expected SHA-256 of the zip
+   * @param {string} packageHash - expected SHA3-256 of the zip
    * @returns {Promise<{path:string, packageHash:string, size:number}>}
    */
   fetchPackage(fromNodeId, packageHash) {
@@ -266,7 +266,7 @@ export class UpdateTransfer {
         ordered.push(Buffer.from(slice.data, 'base64'));
       }
       const bytes = Buffer.concat(ordered);
-      const actual = createHash('sha256').update(bytes).digest('hex');
+      const actual = createHash('sha3-256').update(bytes).digest('hex');
       if (actual !== st.packageHash) {
         throw new Error(`package hash mismatch: got ${actual.slice(0, 16)}…`);
       }

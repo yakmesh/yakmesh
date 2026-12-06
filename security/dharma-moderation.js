@@ -420,7 +420,7 @@ export class DharmaModerator extends EventEmitter {
    * @private
    */
   _hashContent(content) {
-    return createHash('sha256')
+    return createHash('sha3-256')
       .update(content.substring(0, 1000))
       .digest('hex')
       .substring(0, 16);

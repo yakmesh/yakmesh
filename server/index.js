@@ -4260,10 +4260,10 @@ export class YakmeshNode {
     // node, so spot-verification is exact equality, not approximation.
     const avothMessage = (seed, len) => {
       const out = Buffer.alloc(len);
-      let block = crypto.createHash('sha256').update(`seva-avoth:${seed}`).digest();
+      let block = crypto.createHash('sha3-256').update(`seva-avoth:${seed}`).digest();
       for (let i = 0; i < len; i++) {
         if (i > 0 && i % 32 === 0) {
-          block = crypto.createHash('sha256').update(block).update(String(i)).digest();
+          block = crypto.createHash('sha3-256').update(block).update(String(i)).digest();
         }
         out[i] = block[i % 32];
       }
@@ -4353,8 +4353,8 @@ export class YakmeshNode {
 
   /**
    * Update transfer — package fetch/serve over direct ANNEX channels.
-   * Announcer stages packages under data/packages/<sha256>.zip; an opted-in
-   * node pulls chunks from the announcer and verifies SHA-256 end-to-end.
+   * Announcer stages packages under data/packages/<hash>.zip; an opted-in
+   * node pulls chunks from the announcer and verifies SHA3-256 end-to-end.
    */
   _initUpdateTransfer() {
     const dataDir = join(import.meta.dirname, '..', 'data');
@@ -6458,7 +6458,7 @@ export class YakmeshNode {
 
     // C2C Lighthouse server directory — the gossip-verified list of game
     // servers on the mesh. Each entry carries the derived YAK-TUN virtual IP
-    // (sha256(nodeId) → 10.199.b0.b1, same function as mesh/tun.js) so any
+    // (sha3-256(nodeId) → 10.199.b0.b1, same function as mesh/tun.js) so any
     // local client (chautari, yakbrowse) can resolve a server to a routable
     // tunnel address without implementing the derivation itself.
     app.get('/api/servers', (req, res) => {
@@ -6469,7 +6469,7 @@ export class YakmeshNode {
       const limit = parseInt(req.query.limit || '100', 10);
       const directory = this.serverDirectory.getDirectory({ status, limit });
       const servers = (directory.servers || directory).map((s) => {
-        const h = crypto.createHash('sha256').update(String(s.nodeId)).digest();
+        const h = crypto.createHash('sha3-256').update(String(s.nodeId)).digest();
         const tunnelIp = `10.199.${h[0]}.${h[1]}`;
         return {
           ...s,
@@ -6620,7 +6620,7 @@ export class YakmeshNode {
         announcerPersistentId: this.identity.getPersistentId?.() || null,
       };
       // Stage the package bytes so peers can fetch them after opting in.
-      // The sha256+size go inside the signed proposal — fetch is verified
+      // The sha3-256+size go inside the signed proposal — fetch is verified
       // end-to-end against what was announced.
       if (packagePath) {
         try {
@@ -6837,15 +6837,15 @@ export class YakmeshNode {
       writeFileSync(markerPath, JSON.stringify({
         actVersion: 1,
         manual: true,
-        stagedSha256: sha256,
+        stagedHash: pkgHash,
         executedAt: new Date().toISOString(),
       }, null, 2));
       res.json({
-        applying: true, sha256,
+        applying: true, packageHash: pkgHash,
         note: 'Node stopping — relaunch via yakmesh-run / the supervisor applies the swap.',
       });
       log.warn('UPDATE: manual apply — marker written, exiting for supervisor swap', {
-        sha256: sha256.slice(0, 12),
+        hash: pkgHash.slice(0, 12),
       });
       setTimeout(async () => {
         await this.stop().catch(() => { });

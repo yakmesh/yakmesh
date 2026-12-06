@@ -336,7 +336,7 @@ function generateFallbackUUID() {
     os.hostname(),
   ].join('|');
   
-  const hash = createHash('sha256').update(characteristics).digest('hex');
+  const hash = createHash('sha3-256').update(characteristics).digest('hex');
   
   // Format as UUID
   return [

@@ -106,11 +106,11 @@ export async function sha3_256Batch(msgs) {
 // ── AVOTH (MLIR_AIE_AVOTH) — wormhole-sealed quaternary sponge ───────
 
 /** Context → 4 public quats (0..3). Matches utils/avoth-bridge.js
- *  sealFromContext: SHA-256 first byte → 4 quats. Public by design —
+ *  sealFromContext: SHA3-256 first byte → 4 quats. Public by design —
  *  a wax seal, not a key (AVOTH-SPEC §2.8). */
 export async function sealFromContext(context) {
     const { createHash } = await import('crypto');
-    const b = createHash('sha256')
+    const b = createHash('sha3-256')
         .update(typeof context === 'string' ? context : Buffer.from(context))
         .digest()[0];
     return [(b >> 6) & 3, (b >> 4) & 3, (b >> 2) & 3, b & 3];

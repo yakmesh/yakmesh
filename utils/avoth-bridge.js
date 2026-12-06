@@ -103,13 +103,13 @@ async function postJson(path, body, timeoutMs = REQ_TIMEOUT_MS) {
 
 /**
  * Derive a deterministic 4-quat wormhole seal (each quat 0..3) from a
- * context string. 4 quats = 8 bits = one byte of the SHA-256 of the
+ * context string. 4 quats = 8 bits = one byte of the SHA3-256 of the
  * context — public tamper evidence, not a secret.
  * @param {string|Buffer} context - e.g. `${nodeId}:${epoch}` or a streamId
  * @returns {[number,number,number,number]}
  */
 export function sealFromContext(context) {
-  const b = createHash('sha256').update(context).digest()[0];
+  const b = createHash('sha3-256').update(context).digest()[0];
   return [(b >> 6) & 3, (b >> 4) & 3, (b >> 2) & 3, b & 3];
 }
 

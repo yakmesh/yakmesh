@@ -603,7 +603,7 @@ export class DOKOEndorsement {
  * 
  *   Domain → SSL Certificate → DOKO Identity → Mesh Verification
  * 
- * Certificate fingerprints are computed using SHA-256 hash of the
+ * Certificate fingerprints are computed using SHA3-256 hash of the
  * DER-encoded certificate.
  */
 export class DOKOCertBinding {

@@ -77,13 +77,13 @@ export class YakTun {
      * locally without any lookup service.
      */
     static vIpFor(nodeId) {
-        const hash = crypto.createHash('sha256').update(String(nodeId)).digest();
+        const hash = crypto.createHash('sha3-256').update(String(nodeId)).digest();
         return `10.199.${hash[0]}.${hash[1]}`;
     }
 
     /** Deterministic virtual IPv6 (ULA fd99:199::/32). */
     static vIp6For(nodeId) {
-        const hash = crypto.createHash('sha256').update(String(nodeId)).digest();
+        const hash = crypto.createHash('sha3-256').update(String(nodeId)).digest();
         return `fd99:199:${hash[0].toString(16).padStart(2,"0")}${hash[1].toString(16).padStart(2,"0")}:${hash[2].toString(16).padStart(2,"0")}${hash[3].toString(16).padStart(2,"0")}::1`;
     }
 
@@ -1008,7 +1008,7 @@ export class YakTun {
                         const question = query.questions[0];
                         if (question.name.endsWith('.yak')) {
                             const baseName = question.name.replace('.yak', '');
-                            const hash = require('crypto').createHash('sha256').update(baseName).digest();
+                            const hash = require('crypto').createHash('sha3-256').update(baseName).digest();
                             const resolvedIp = `10.199.${hash[0]}.${hash[1]}`;
                             
                             const responsePayload = dnsPacket.encode({

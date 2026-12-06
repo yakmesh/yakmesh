@@ -248,7 +248,7 @@ function quarantineLeftovers(root, dataDir, rollbackDir, log, writtenSet) {
  * @param {string} opts.dataDir — data dir (rollback + quarantine live here)
  * @param {(msg:string)=>void} [opts.log]
  * @returns {{overlaid:number, added:string[], quarantined:number,
- *            rollbackDir:string|null, sha256:string|null}}
+ *            rollbackDir:string|null, hash:string|null}}
  */
 export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) {
   const rollbackDir = join(dataDir, `rollback-${Date.now()}`);
@@ -309,7 +309,7 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
     written,
     quarantined,
     rollbackDir: existsSync(rollbackDir) ? rollbackDir : null,
-    sha256: sha,
+    hash: sha,
   };
 }
 

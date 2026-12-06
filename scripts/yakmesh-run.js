@@ -11,7 +11,7 @@
  *   2. On child exit, look for data/act-restart.json. Absent → exit with
  *      the child's code (normal shutdown).
  *   3. Present → if data/pending-update/package.zip is staged, verify it
- *      against data/pending-update/offer.json (SHA-256 written at fetch
+ *      against data/pending-update/offer.json (SHA3-256 written at fetch
  *      time, inside the signed proposal), back up every file it would
  *      overwrite into data/rollback-<ts>/, extract, and overlay onto the
  *      install — excluding data/, node_modules/, .git/, models/.
@@ -185,7 +185,7 @@ function applyPendingUpdate() {
   if (existsSync(OFFER)) {
     const offer = JSON.parse(readFileSync(OFFER, 'utf8'));
     if (offer.packageHash && offer.packageHash !== sha) {
-      throw new Error(`staged package sha256 mismatch (got ${sha.slice(0, 16)}…, offer ${offer.packageHash.slice(0, 16)}…) — refusing swap`);
+      throw new Error(`staged package sha3-256 mismatch (got ${sha.slice(0, 16)}…, offer ${offer.packageHash.slice(0, 16)}…) — refusing swap`);
     }
   }
 

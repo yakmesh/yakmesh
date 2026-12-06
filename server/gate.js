@@ -446,7 +446,7 @@ export class YakGate {
     try {
       const pem = (await this._mitm.ca()).cert.toString('utf8');
       const b64 = pem.replace(/-----[A-Z ]+-----|\s+/g, '');
-      const fp = crypto.createHash('sha256')
+      const fp = crypto.createHash('sha3-256')
         .update(Buffer.from(b64, 'base64')).digest('hex');
       const pid = this.persistentId();
       const ts = Date.now();
@@ -454,7 +454,7 @@ export class YakGate {
       try { sig = await this.pqSign(`yakgate-ca|${fp}|${pid}|${ts}`); } catch {}
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
-        caPem: pem, sha256: fp, persistentId: pid, ts,
+        caPem: pem, sha3: fp, persistentId: pid, ts,
         signature: sig?.signature || null,
         keyId: sig?.key_id || null,
         algorithm: sig?.algorithm || null,

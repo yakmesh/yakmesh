@@ -661,7 +661,7 @@ export class MandalaNetwork {
     const isAnnexWrapper = outbound.type === 'annex';
     // TME slices are self-authenticating bulk data: every slice carries its
     // own temporalHash and hash-chained continuity, the assembled payload is
-    // sha256-verified end-to-end against the signed proposal, and the wire
+    // sha3-256-verified end-to-end against the signed proposal, and the wire
     // peer is handshake-authenticated. Per-slice ratchet signatures add
     // ML-DSA sign+verify plus ~10.5KB of cert machinery per 160KB slice —
     // the crypto-bound flood that saturates the event loop, backpressures
@@ -2060,7 +2060,7 @@ export class MandalaNetwork {
         const HANDSHAKE_TYPES = new Set([MessageTypes.HELLO, MessageTypes.WELCOME, MessageTypes.REDIRECT, 'REJECT']);
         // TME slices join the unsigned-pass set for the same reason rumor
         // wrappers do: the content authenticates itself (temporalHash chain,
-        // end-to-end sha256 against the signed proposal) on an already
+        // end-to-end sha3-256 against the signed proposal) on an already
         // handshake-authenticated wire — a hop signature is pure cost.
         if (!HANDSHAKE_TYPES.has(msg.type) && !isRumorWrapper && msg.type !== 'annex' && msg.type !== MandalaMessageTypes.TME_SLICE) {
           log.warn('Rejected unsigned message from peer', {
