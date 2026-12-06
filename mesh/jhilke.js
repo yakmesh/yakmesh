@@ -493,6 +493,24 @@ export class JhilkeCoordinator extends EventEmitter {
    * @param {number} targetEpoch - The AGUWA epoch at which to execute
    * @param {number} epochBufferN - Dynamic epoch buffer from propagation model (minimum 2)
    */
+  /**
+   * Abandon an in-flight ACT round — the supersession primitive. A round
+   * whose proposer has issued a newer round is stale by definition: the
+   * operator's newer consent is the newer truth, and a zombie PREPARE-hold
+   * must not deadlock every subsequent round (round-36/37 live deadlock,
+   * 2026-12-06). Caller-owned decision — this only performs the teardown.
+   */
+  abandonACT(reason = 'abandoned') {
+    if (!this._actState) return false;
+    log.warn('ACT: round abandoned', {
+      reason, state: this._actState, targetEpoch: this._actTargetEpoch,
+    });
+    this._cleanupACT();
+    this._actState = null;
+    this._actPeerStates = new Map();
+    return true;
+  }
+
   beginACT(targetEpoch, epochBufferN = 2, consentCloseMs = null, actOpts = {}) {
     if (this._actState) {
       log.warn('ACT: Already in progress, ignoring duplicate beginACT');

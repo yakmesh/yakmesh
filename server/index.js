@@ -2239,6 +2239,7 @@ export class YakmeshNode {
     // self-consent path below threads the delivered window into beginACT
     // through the same channel as every receiving peer.
     this._pendingACTProposal = proposal;
+    (this._proposalOrigins ??= new Map()).set(proposal.targetEpoch, this.identity.identity.nodeId);
 
     // Gossip the proposal
     this.gossip.spreadRumor('act:proposal', proposal);
@@ -2270,6 +2271,7 @@ export class YakmeshNode {
     });
 
     this._pendingACTProposal = data;
+    (this._proposalOrigins ??= new Map()).set(data.targetEpoch, origin);
 
     // Consent requires the operator's explicit acceptance of the matching
     // upgrade offer — never passive, never inferred. If the operator already
@@ -2553,7 +2555,26 @@ export class YakmeshNode {
           return crypto.createHash('sha3-256').update(readFileSync(stagedZip)).digest('hex') === roundPackageHash;
         } catch { return false; }
       };
-      this.mesh.jhilke.beginACT(targetEpoch, epochBuffer, consentCloseMs, {
+      // Supersession (operator doctrine 2026-12-06): a new round issued by
+      // the same proposer automatically invalidates their in-flight one.
+      // Without this a zombie round — e.g. PREPARE held forever on a dead
+      // transfer — occupies the state machine and beginACT refuses every
+      // subsequent round (live deadlock measured rounds 36→37). Unknown or
+      // differing proposers never supersede: one peer cannot wipe another's
+      // round, and a round with no recorded origin fails safe (kept).
+      const j = this.mesh.jhilke;
+      if (j._actState && j._actTargetEpoch !== targetEpoch) {
+        const activeProposer = this._proposalOrigins?.get(j._actTargetEpoch) ?? null;
+        const newProposer = this._proposalOrigins?.get(targetEpoch) ?? null;
+        if (activeProposer && newProposer && activeProposer === newProposer) {
+          j.abandonACT(`superseded by ${peerTag(newProposer)} round ${targetEpoch}`);
+        } else {
+          log.warn('ACT: new round held — in-flight round belongs to a different or unknown proposer', {
+            activeTarget: j._actTargetEpoch, newTarget: targetEpoch,
+          });
+        }
+      }
+      j.beginACT(targetEpoch, epochBuffer, consentCloseMs, {
         packageHash: roundPackageHash,
         transferComplete,
       });
