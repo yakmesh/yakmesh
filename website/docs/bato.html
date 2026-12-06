@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dharma">
+<html lang="en" data-theme="bato">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -26,8 +26,8 @@
     <meta property="og:site_name" content="Yakmesh Documentation">
     <meta property="og:title" content="DHARMA — Yakmesh">
     <meta property="og:description" content="DHARMA content moderation — universal content governance across the decentralized mesh.">
-    <meta property="og:url" content="https://yakmesh.dev/docs/batto.html">
-    <link rel="canonical" href="https://yakmesh.dev/docs/batto.html">
+    <meta property="og:url" content="https://yakmesh.dev/docs/bato.html">
+    <link rel="canonical" href="https://yakmesh.dev/docs/bato.html">
 </head>
 <body class="bg-mountain-900 text-white min-h-screen">
 <!-- YAKMESH-ICON-SPRITE-START -->
@@ -663,7 +663,7 @@
       <li><a href="tivra.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-tivra"/></svg> <span>TIVRA</span></a></li>
       <li><a href="prahari.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-prahari"/></svg> <span>PRAHARI</span></a></li>
       <li><a href="dharma.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-dharma"/></svg> <span>DHARMA</span></a></li>
-      <li><a href="batto.html" class="active"><svg class="doc-icon" aria-hidden="true"><use href="#icon-sherpa"/></svg> <span>BATTO</span></a></li>
+      <li><a href="bato.html" class="active"><svg class="doc-icon" aria-hidden="true"><use href="#icon-sherpa"/></svg> <span>BATO</span></a></li>
       <li><a href="seva.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-seva"/></svg> <span>SEVA</span></a></li>
       <li><a href="darbar.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-darbar"/></svg> <span>DARBAR</span></a></li>
       <li><a href="docs-bundle.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-granth"/></svg> <span>GRANTH</span></a></li>
@@ -697,8 +697,9 @@
       <div class="flex items-center gap-3 mb-4">
         <svg class="doc-icon hero-icon" aria-hidden="true"><use href="#icon-sherpa"/></svg>
         <div>
-          <h1 class="text-4xl font-bold">BATTO <span class="text-xl text-mountain-400">बाटो</span></h1>
-          <p class="theme-accent">Sealed proof of network transition</p>
+          <h1 class="text-4xl font-bold">BATO <span class="text-xl text-mountain-400">बाटो</span></h1>
+          <p class="theme-accent">Build Attestation Trail Object</p>
+          <p class="text-sm text-mountain-400 mt-1">बाटो — <em>the trail, the way</em> — the path the network walked, sealed so it cannot be rewritten</p>
         </div>
       </div>
       <p class="text-xl text-mountain-300 mb-4">Trail artifacts — the portable, verifiable record of where the network went, sealed so a stranger cannot forge a trail and a returning peer cannot be misdirected.</p>
@@ -706,7 +707,7 @@
 
       <div class="feature-box">
         <h2>The Trail: "We Went Here, At This Epoch, With This Build"</h2>
-        <p><em>Bato</em> (बाटो) is the Nepali word for the path — the trail through the mountains that others follow. When a yak caravan moves over the pass, it leaves markers for those who fell behind. BATTO is that marker, made cryptographic: a signed document that carries the transition record <em>outside</em> the fingerprint boundary, so a peer that missed the window can learn where everyone went — and prove the answer came from the cohort itself, not from a stranger.</p>
+        <p><em>Bato</em> (बाटो) is the Nepali word for the path — the trail through the mountains that others follow. When a yak caravan moves over the pass, it leaves markers for those who fell behind. BATO is that marker, made cryptographic: a signed document that carries the transition record <em>outside</em> the fingerprint boundary, so a peer that missed the window can learn where everyone went — and prove the answer came from the cohort itself, not from a stranger.</p>
       </div>
 
       <!-- The Problem -->
@@ -721,7 +722,7 @@
           </p>
         </div>
         <p class="text-mountain-300 mb-4">
-          Silence is correct security posture <em>inside</em> the boundary — a fingerprint mismatch must mean incompatibility, full stop. But the stranded peer is not an attacker; it is a member of the cohort that missed one window. BATTO exists for that peer: the transition record as a portable object that can cross the boundary precisely because it is <strong>sealed</strong> — a verifiable document rather than a hint the transport would have to trust.
+          Silence is correct security posture <em>inside</em> the boundary — a fingerprint mismatch must mean incompatibility, full stop. But the stranded peer is not an attacker; it is a member of the cohort that missed one window. BATO exists for that peer: the transition record as a portable object that can cross the boundary precisely because it is <strong>sealed</strong> — a verifiable document rather than a hint the transport would have to trust.
         </p>
       </section>
 
@@ -740,7 +741,7 @@
           </div>
           <div class="bg-mountain-800 rounded-xl p-6 border border-mountain-700">
             <h3 class="text-lg font-semibold mb-2 theme-accent">Integrity</h3>
-            <p class="text-mountain-400 text-sm">A <a href="ypc27.html" class="theme-accent">YPC-27</a> checksum over the whole envelope under <code>PROTOCOL_DOMAIN.BATTO</code> — transport integrity separate from cryptographic proof, verified first because it is cheaper.</p>
+            <p class="text-mountain-400 text-sm">A <a href="ypc27.html" class="theme-accent">YPC-27</a> checksum over the whole envelope under <code>PROTOCOL_DOMAIN.BATO</code> — transport integrity separate from cryptographic proof, verified first because it is cheaper.</p>
           </div>
         </div>
         <p class="text-mountain-300 mb-4">
@@ -784,7 +785,7 @@
         <ol class="list-decimal list-inside text-mountain-300 mb-4 space-y-2">
           <li>The transition completes and <code>tree-generation.json</code> survives the overlay — the marker that says <em>this tree is a deliberate generation, not a drift accident</em>.</li>
           <li>On first peer contact the node gossips its signed <code>upgrade:landed</code> witness — the mesh-level announcement.</li>
-          <li>In the same moment it seals the BATTO artifact: the witness payload (which already carries network, generation, epoch, direction, and identity) Hourglass-signed, integrity-wrapped, and appended to <code>data/trail-artifacts.jsonl</code>.</li>
+          <li>In the same moment it seals the BATO artifact: the witness payload (which already carries network, generation, epoch, direction, and identity) Hourglass-signed, integrity-wrapped, and appended to <code>data/trail-artifacts.jsonl</code>.</li>
         </ol>
         <p class="text-mountain-300 mb-4">
           The journal is append-only provenance. Each line is one complete artifact — exactly as sealed, no wrapper keys. A node that has lived through five transitions holds five sealed documents, one per generation, verifiable offline against the commitments inside them.
@@ -833,20 +834,7 @@ seal      — Hourglass cryptographic proof against
       </section>
 
       <!-- Field notes -->
-      <section class="mb-12">
-        <h2 class="text-2xl font-bold mb-4" id="field-notes">Field Notes — the First Artifacts</h2>
-        <p class="text-mountain-300 mb-4">
-          BATTO sealed its first live artifacts on 2026-12-05, generations 2 and 3 of the first transitioning mesh. The audit that followed is recorded here because it is the machinery working as intended:
-        </p>
-        <div class="bg-mountain-800 rounded-xl p-6 border border-mountain-700 mb-4">
-          <p class="text-mountain-300 mb-3">
-            Both artifacts <strong>verified cryptographically</strong> — the signatures are genuine, the provenance is real. But both were born structurally invalid: a type defect in the wiring sealed <code>landedAt</code> in numeric form against the ISO-string contract, and a journal-time annotation key broke the strict envelope.
-          </p>
-          <p class="text-mountain-300">
-            Because the signature covers the defective form, those artifacts cannot be repaired — re-signing would be provenance forgery. They remain in the journals as genuine history: cryptographically valid, structurally defective, permanently. The wiring was fixed at the root the same day, and construction now refuses invalid fields before signing — which is why no artifact after generation 3 can carry the defect.
-          </p>
-        </div>
-      </section>
+      
 
       <!-- Direction -->
       <section class="mb-12">

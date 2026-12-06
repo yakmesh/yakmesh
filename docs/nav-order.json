@@ -6,7 +6,7 @@
   "pages": [
     {
       "file": "index.html",
-      "icon": "\ud83c\udfe0",
+      "icon": "🏠",
       "svgIcon": "home",
       "title": "Overview",
       "description": "Welcome to Yakmesh",
@@ -14,35 +14,35 @@
     },
     {
       "file": "getting-started.html",
-      "icon": "\ud83d\ude80",
+      "icon": "🚀",
       "svgIcon": "rocket",
       "title": "Getting Started",
       "description": "Quick start guide"
     },
     {
       "file": "upgrades.html",
-      "icon": "\u2b06\ufe0f",
+      "icon": "⬆️",
       "svgIcon": "rocket",
       "title": "Mesh Upgrades",
-      "description": "The coordinated transition pipeline \u2014 signed proposal, operator consent, mesh-native transfer, epoch-locked execution, witnessed landing, sealed provenance."
+      "description": "The coordinated transition pipeline — signed proposal, operator consent, mesh-native transfer, epoch-locked execution, witnessed landing, sealed provenance."
     },
     {
       "file": "tutorials.html",
-      "icon": "\ud83d\udcd6",
+      "icon": "📖",
       "svgIcon": "book",
       "title": "Tutorials",
       "description": "Step-by-step guides"
     },
     {
       "file": "gumba-tutorial.html",
-      "icon": "\ud83d\udcd6",
+      "icon": "📖",
       "svgIcon": "gumba",
       "title": "GUMBA Tutorial",
       "description": "Step-by-step access control guide"
     },
     {
       "file": "yak-protocol.html",
-      "icon": "\ud83d\udc03",
+      "icon": "🐃",
       "svgIcon": "yak",
       "title": "YAK://",
       "description": "Content addressing",
@@ -52,7 +52,7 @@
     },
     {
       "file": "annex.html",
-      "icon": "\ud83c\udf09",
+      "icon": "🌉",
       "svgIcon": "annex",
       "title": "ANNEX",
       "description": "Encrypted P2P",
@@ -61,7 +61,7 @@
     },
     {
       "file": "jhilke.html",
-      "icon": "\ud83e\udd97",
+      "icon": "🦗",
       "svgIcon": "jhilke",
       "title": "JHILKE",
       "description": "Key lifecycle",
@@ -70,7 +70,7 @@
     },
     {
       "file": "nakpak.html",
-      "icon": "\ud83c\udf92",
+      "icon": "🎒",
       "svgIcon": "nakpak",
       "title": "NAKPAK",
       "description": "Onion routing",
@@ -79,7 +79,7 @@
     },
     {
       "file": "namche.html",
-      "icon": "\ud83d\udeaa",
+      "icon": "🚪",
       "svgIcon": "namche",
       "title": "NAMCHE",
       "description": "Identity gateway",
@@ -88,7 +88,7 @@
     },
     {
       "file": "doko.html",
-      "icon": "\ud83e\uddfa",
+      "icon": "🧺",
       "svgIcon": "doko",
       "title": "DOKO",
       "description": "Identity certificates",
@@ -97,7 +97,7 @@
     },
     {
       "file": "sherpa.html",
-      "icon": "\ud83e\uddd7",
+      "icon": "🧗",
       "svgIcon": "sherpa",
       "title": "SHERPA",
       "description": "Peer discovery",
@@ -106,7 +106,7 @@
     },
     {
       "file": "mandala.html",
-      "icon": "\ud83c\udf10",
+      "icon": "🌐",
       "svgIcon": "mandala",
       "title": "MANDALA",
       "description": "Network topology",
@@ -115,7 +115,7 @@
     },
     {
       "file": "mantra.html",
-      "icon": "\ud83d\udd49\ufe0f",
+      "icon": "🕉️",
       "svgIcon": "mantra",
       "title": "MANTRA",
       "description": "Message protocol",
@@ -124,7 +124,7 @@
     },
     {
       "file": "gumba.html",
-      "icon": "\ud83d\uded5",
+      "icon": "🛕",
       "svgIcon": "gumba",
       "title": "GUMBA",
       "description": "Access control",
@@ -133,7 +133,7 @@
     },
     {
       "file": "yurt.html",
-      "icon": "\ud83c\udfd5\ufe0f",
+      "icon": "🏕️",
       "svgIcon": "yurt",
       "title": "YURT",
       "description": "Room discovery",
@@ -142,7 +142,7 @@
     },
     {
       "file": "katha.html",
-      "icon": "\ud83d\udcac",
+      "icon": "💬",
       "svgIcon": "katha",
       "title": "KATHA",
       "description": "Rich chat features",
@@ -151,7 +151,7 @@
     },
     {
       "file": "vani.html",
-      "icon": "\ud83c\udf99\ufe0f",
+      "icon": "🎙️",
       "svgIcon": "vani",
       "title": "VANI",
       "description": "Voice/video calls",
@@ -160,7 +160,7 @@
     },
     {
       "file": "darshan.html",
-      "icon": "\ud83d\udc41\ufe0f",
+      "icon": "👁️",
       "svgIcon": "darshan",
       "title": "DARSHAN",
       "description": "Content streaming",
@@ -169,7 +169,7 @@
     },
     {
       "file": "stupa.html",
-      "icon": "\ud83d\uded5",
+      "icon": "🛕",
       "svgIcon": "stupa",
       "title": "STUPA",
       "description": "Distributed storage",
@@ -178,7 +178,7 @@
     },
     {
       "file": "lama.html",
-      "icon": "\ud83d\udd2e",
+      "icon": "🔮",
       "svgIcon": "lama",
       "title": "LAMA",
       "description": "Distributed consensus",
@@ -187,7 +187,7 @@
     },
     {
       "file": "mani.html",
-      "icon": "\u23f1\ufe0f",
+      "icon": "⏱️",
       "svgIcon": "mani",
       "title": "MANI",
       "description": "Time synchronization",
@@ -196,7 +196,7 @@
     },
     {
       "file": "aguwa.html",
-      "icon": "\ud83c\udf0a",
+      "icon": "🌊",
       "svgIcon": "aguwa",
       "title": "AGUWA",
       "description": "Phase coupling",
@@ -205,7 +205,7 @@
     },
     {
       "file": "karma.html",
-      "icon": "\u262f\ufe0f",
+      "icon": "☯️",
       "svgIcon": "karma",
       "title": "KARMA",
       "description": "Reputation system",
@@ -214,7 +214,7 @@
     },
     {
       "file": "samuha.html",
-      "icon": "\ud83d\udd3b",
+      "icon": "🔻",
       "svgIcon": "samuha",
       "title": "SAMUHA",
       "description": "Weighted admission",
@@ -223,7 +223,7 @@
     },
     {
       "file": "tattva.html",
-      "icon": "\ud83d\udd2f",
+      "icon": "🔯",
       "svgIcon": "tattva",
       "title": "TATTVA",
       "description": "Core principles",
@@ -232,7 +232,7 @@
     },
     {
       "file": "tribhuj.html",
-      "icon": "\ud83d\udd3a",
+      "icon": "🔺",
       "svgIcon": "tribhuj",
       "title": "TRIBHUJ",
       "description": "Triangle verification",
@@ -241,7 +241,7 @@
     },
     {
       "file": "ypc27.html",
-      "icon": "\ud83d\udd10",
+      "icon": "🔐",
       "svgIcon": "ypc27",
       "title": "YPC-27",
       "description": "Cryptographic suite",
@@ -250,7 +250,7 @@
     },
     {
       "file": "sakshi.html",
-      "icon": "\ud83d\udc41\ufe0f",
+      "icon": "👁️",
       "svgIcon": "sakshi",
       "title": "SAKSHI",
       "description": "Witness protocol",
@@ -259,7 +259,7 @@
     },
     {
       "file": "geo-proof.html",
-      "icon": "\ud83c\udf0d",
+      "icon": "🌍",
       "svgIcon": "pramaan",
       "title": "PRAMAAN",
       "description": "Geographic proofs",
@@ -268,7 +268,7 @@
     },
     {
       "file": "trust-security.html",
-      "icon": "\ud83d\udd12",
+      "icon": "🔒",
       "svgIcon": "suraksha",
       "title": "SURAKSHA",
       "description": "Security model",
@@ -277,7 +277,7 @@
     },
     {
       "file": "sangha.html",
-      "icon": "\ud83e\udd1d",
+      "icon": "🤝",
       "svgIcon": "sangha",
       "title": "SANGHA",
       "description": "Collective attestation",
@@ -286,7 +286,7 @@
     },
     {
       "file": "tivra.html",
-      "icon": "\u26a1",
+      "icon": "⚡",
       "svgIcon": "tivra",
       "title": "TIVRA",
       "description": "Hardware acceleration",
@@ -295,7 +295,7 @@
     },
     {
       "file": "prahari.html",
-      "icon": "\ud83d\udef0\ufe0f",
+      "icon": "🛰️",
       "svgIcon": "prahari",
       "title": "PRAHARI",
       "description": "SHA3 sponge entropy engine",
@@ -304,7 +304,7 @@
     },
     {
       "file": "dharma.html",
-      "icon": "\u2696\ufe0f",
+      "icon": "⚖️",
       "svgIcon": "dharma",
       "title": "DHARMA",
       "description": "Content moderation",
@@ -312,15 +312,15 @@
       "purpose": "Universal content moderation"
     },
     {
-      "file": "batto.html",
-      "icon": "\ud83e\udd7e",
+      "file": "bato.html",
+      "icon": "🥾",
       "svgIcon": "sherpa",
-      "title": "BATTO",
-      "description": "Sealed proof of network transition \u2014 trail artifacts for peers that missed the window."
+      "title": "BATO",
+      "description": "Build Attestation Trail Object — sealed proof of the trail the network walked."
     },
     {
       "file": "seva.html",
-      "icon": "\ud83d\ude4f",
+      "icon": "🙏",
       "svgIcon": "seva",
       "title": "SEVA",
       "description": "NPU compute sharing",
@@ -329,7 +329,7 @@
     },
     {
       "file": "darbar.html",
-      "icon": "\u2696\ufe0f",
+      "icon": "⚖️",
       "svgIcon": "darbar",
       "title": "DARBAR",
       "description": "Declarative API handler",
@@ -338,7 +338,7 @@
     },
     {
       "file": "docs-bundle.html",
-      "icon": "\ud83d\udcda",
+      "icon": "📚",
       "svgIcon": "granth",
       "title": "GRANTH",
       "description": "Documentation bundle",
@@ -347,7 +347,7 @@
     },
     {
       "file": "api.html",
-      "icon": "\ud83d\udce1",
+      "icon": "📡",
       "svgIcon": "api",
       "title": "API",
       "description": "API reference",
@@ -356,7 +356,7 @@
     },
     {
       "file": "adapters.html",
-      "icon": "\ud83d\udd0c",
+      "icon": "🔌",
       "svgIcon": "adapters",
       "title": "Adapters",
       "description": "Protocol adapters",
@@ -365,7 +365,7 @@
     },
     {
       "file": "yakapp.html",
-      "icon": "\ud83d\udcac",
+      "icon": "💬",
       "svgIcon": "yakapp",
       "title": "YakApp",
       "description": "P2P messenger",
@@ -373,21 +373,21 @@
     },
     {
       "file": "c2c.html",
-      "icon": "\ud83d\ude80",
+      "icon": "🚀",
       "svgIcon": "c2c",
       "title": "C2C",
       "description": "Core to Cosmos integration"
     },
     {
       "file": "studio.html",
-      "icon": "\ud83c\udfa8",
+      "icon": "🎨",
       "svgIcon": "studio",
       "title": "Studio",
       "description": "YakApp Studio creative suite"
     },
     {
       "file": "cli.html",
-      "icon": "\ud83d\udcbb",
+      "icon": "💻",
       "svgIcon": "terminal",
       "title": "CLI",
       "description": "Command-line interface",
@@ -395,42 +395,42 @@
     },
     {
       "file": "configuration.html",
-      "icon": "\u2699\ufe0f",
+      "icon": "⚙️",
       "svgIcon": "gear",
       "title": "Configuration",
       "description": "Node configuration reference"
     },
     {
       "file": "mesh.html",
-      "icon": "\ud83d\udd78\ufe0f",
+      "icon": "🕸️",
       "svgIcon": "mandala",
       "title": "Mesh Network",
       "description": "P2P mesh infrastructure"
     },
     {
       "file": "time-sources.html",
-      "icon": "\u23f1\ufe0f",
+      "icon": "⏱️",
       "svgIcon": "mani",
       "title": "Time Sources",
       "description": "Precision time synchronization"
     },
     {
       "file": "webserver.html",
-      "icon": "\ud83c\udf10",
+      "icon": "🌐",
       "svgIcon": "server",
       "title": "Web Server",
       "description": "HTTP & WebSocket server"
     },
     {
       "file": "advanced-systems.html",
-      "icon": "\u26a1",
+      "icon": "⚡",
       "svgIcon": "tivra",
       "title": "Advanced Systems",
       "description": "Gossip, load balancing & more"
     },
     {
       "file": "quick-reference.html",
-      "icon": "\ud83d\udccb",
+      "icon": "📋",
       "svgIcon": "quickref",
       "title": "Quick Ref",
       "description": "Cheat sheet",

@@ -268,6 +268,27 @@ body.sidebar-narrow::after {
   background-image: url('assets/silhouettes/dharma-scales.svg');
 }
 
+/* BATO — the lantern-lit trail: carved mani stone, firefly meadow.
+   Two layers: grass strip sways over the static scene. */
+[data-theme="bato"] body::after {
+  background-image:
+    url('assets/silhouettes/bato-grass.svg'),
+    url('assets/silhouettes/bato-trail.svg');
+  background-position: center bottom, center bottom;
+  background-size: 104% auto, cover;
+  background-repeat: no-repeat, no-repeat;
+  animation: bato-grass-sway 7s ease-in-out infinite alternate;
+}
+
+@keyframes bato-grass-sway {
+  from { background-position: calc(50% - 6px) bottom, center bottom; }
+  to   { background-position: calc(50% + 6px) bottom, center bottom; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="bato"] body::after { animation: none; }
+}
+
 /* SEVA - Offering hands, selfless compute sharing */
 [data-theme="seva"] body::after {
   background-image: url('assets/silhouettes/seva-hands.svg');
@@ -597,6 +618,7 @@ pre[class*="language-"] {
   --theme-bg: #451a03;
   --theme-glow: rgba(251, 191, 36, 0.15);
 }
+[data-theme="bato"] { --theme-accent: #cdee69; }
 
 /* SEVA - Emerald hands, selfless compute sharing */
 [data-theme="seva"] {

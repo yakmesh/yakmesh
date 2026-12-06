@@ -18,7 +18,7 @@
  * "The standard is binary. The reality is ternary. The resonance is 432."
  */
 /**
- * Yakmesh BATTO — sealed proof of network transition
+ * Yakmesh BATO — sealed proof of network transition
  * 
  * ═══════════════════════════════════════════════════════════════════════════════
  * THE TRAIL: "WE WENT HERE, AT THIS EPOCH, WITH THIS BUILD"
@@ -35,7 +35,7 @@
  * CONSTRUCTION (ratified 2026-12-04):
  *   payload  — canonical fixed-key JSON (what the Hourglass signature covers)
  *   seal     — Hourglass signature (AVOTH) + signer's epoch commitment set
- *   integrity— YPC-27 checksum over the whole envelope, PROTOCOL_DOMAIN.BATTO
+ *   integrity— YPC-27 checksum over the whole envelope, PROTOCOL_DOMAIN.BATO
  * 
  * PROPERTIES THAT FALL OUT OF THE PRIMITIVES:
  *   - Hourglass signs exactly once per epoch (409 on reuse): a seal in epoch E
@@ -67,7 +67,7 @@ import { wrapWithChecksum, unwrapWithChecksum, PROTOCOL_DOMAIN } from '../oracle
  * Payload keys in canonical order. Fixed forever once artifacts ship —
  * both sides derive the canonical string independently and byte-identically.
  */
-export const BATTO_PAYLOAD_KEYS = Object.freeze([
+export const BATO_PAYLOAD_KEYS = Object.freeze([
   'networkName',   // where the cohort went (codebase-hash-derived name)
   'buildHash',     // what it runs — manifest/codebase hash (the build nonce)
   'generation',    // upgrade generation counter — artifacts chain by it
@@ -79,7 +79,7 @@ export const BATTO_PAYLOAD_KEYS = Object.freeze([
 ]);
 
 const ENVELOPE_KEYS = Object.freeze([
-  ...BATTO_PAYLOAD_KEYS, 'signature', 'sigCommitments', 'ypc27',
+  ...BATO_PAYLOAD_KEYS, 'signature', 'sigCommitments', 'ypc27',
 ]);
 
 export const TRAIL_DIRECTIONS = Object.freeze(['upgrade', 'rollback']);
@@ -93,7 +93,7 @@ export const TRAIL_DIRECTIONS = Object.freeze(['upgrade', 'rollback']);
  */
 export function canonicalTrailPayload(fields) {
   const canon = {};
-  for (const key of BATTO_PAYLOAD_KEYS) {
+  for (const key of BATO_PAYLOAD_KEYS) {
     canon[key] = fields[key] ?? null;
   }
   return JSON.stringify(canon);
@@ -149,7 +149,7 @@ export function validateTrailStructure(artifact) {
 
 /**
  * Create a sealed trail artifact.
- * @param {Object} fields - the payload fields (see BATTO_PAYLOAD_KEYS)
+ * @param {Object} fields - the payload fields (see BATO_PAYLOAD_KEYS)
  * @param {(message: string) => Promise<{signature: string, commitments: Object}>} sign
  *   injected Hourglass signer — production: avothBridge.hourglassSign
  * @returns {Promise<Object>} sealed artifact envelope with ypc27 integrity
@@ -180,7 +180,7 @@ export async function createTrailArtifact(fields, sign) {
     signature: sig.signature,
     sigCommitments: sig.commitments,
   };
-  return wrapWithChecksum(envelope, PROTOCOL_DOMAIN.BATTO);
+  return wrapWithChecksum(envelope, PROTOCOL_DOMAIN.BATO);
 }
 
 /**
@@ -196,11 +196,11 @@ export async function verifyTrailArtifact(artifact, verify) {
   const structure = validateTrailStructure(artifact);
   if (!structure.valid) return { valid: false, reason: structure.reason };
 
-  const { valid: integrityOk } = unwrapWithChecksum(artifact, PROTOCOL_DOMAIN.BATTO);
+  const { valid: integrityOk } = unwrapWithChecksum(artifact, PROTOCOL_DOMAIN.BATO);
   if (!integrityOk) return { valid: false, reason: 'CHECKSUM_MISMATCH' };
 
   const payload = {};
-  for (const key of BATTO_PAYLOAD_KEYS) payload[key] = artifact[key];
+  for (const key of BATO_PAYLOAD_KEYS) payload[key] = artifact[key];
   const canonical = canonicalTrailPayload(payload);
   const result = await verify(canonical, artifact.signature, artifact.sigCommitments)
     .catch(() => ({ valid: false }));
@@ -330,7 +330,7 @@ export async function createAttestationArtifact(type, fields, sign) {
     signature: sig.signature,
     sigCommitments: sig.commitments,
   };
-  return wrapWithChecksum(envelope, PROTOCOL_DOMAIN.BATTO);
+  return wrapWithChecksum(envelope, PROTOCOL_DOMAIN.BATO);
 }
 
 /**
@@ -339,7 +339,7 @@ export async function createAttestationArtifact(type, fields, sign) {
 export async function verifyAttestationArtifact(artifact, verify) {
   const structure = validateAttestationStructure(artifact);
   if (!structure.valid) return { valid: false, reason: structure.reason };
-  const unwrapped = unwrapWithChecksum(artifact, PROTOCOL_DOMAIN.BATTO);
+  const unwrapped = unwrapWithChecksum(artifact, PROTOCOL_DOMAIN.BATO);
   if (!unwrapped.valid) return { valid: false, reason: 'YPC27_INVALID' };
   const canon = {};
   for (const key of ATTESTATION_SCHEMAS[artifact.artifactType]) canon[key] = artifact[key] ?? null;
@@ -350,6 +350,6 @@ export async function verifyAttestationArtifact(artifact, verify) {
 
 function canonicalTrailFields(fields) {
   const out = {};
-  for (const key of BATTO_PAYLOAD_KEYS) out[key] = fields[key] ?? null;
+  for (const key of BATO_PAYLOAD_KEYS) out[key] = fields[key] ?? null;
   return out;
 }

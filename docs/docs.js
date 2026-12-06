@@ -181,6 +181,13 @@ document.querySelectorAll('a[href^="#"]').forEach(function(anchor) {
  * max: max opacity (0-1)
  */
 var PARTICLE_THEMES = {
+    'bato': {
+      count: 13,
+      colors: ['#fef08a', '#fde047', '#d9f99d', '#cdee69'],
+      glows: ['rgba(254,240,138,0.45)', 'rgba(253,224,71,0.4)', 'rgba(217,249,157,0.35)', 'rgba(205,238,105,0.4)'],
+      sizes: [2, 4], pulse: [2.5, 6], drift: 'drift', max: 0.75
+    },
+
     'sangha': {
       shape: 'ym-hex', count: 15,
       colors: ['#f97316', '#fb923c', '#fed7aa', '#ea580c'],

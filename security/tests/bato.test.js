@@ -29,8 +29,8 @@ import {
   createTrailArtifact,
   verifyTrailArtifact,
   validateTrailStructure,
-  BATTO_PAYLOAD_KEYS,
-} from '../batto.js';
+  BATO_PAYLOAD_KEYS,
+} from '../bato.js';
 import { wrapWithChecksum, unwrapWithChecksum, PROTOCOL_DOMAIN } from '../../oracle/packet-checksum.js';
 
 const FIELDS = {
@@ -64,7 +64,7 @@ describe('canonicalTrailPayload', () => {
     const shuffled = Object.fromEntries([...Object.entries(FIELDS)].reverse());
     expect(canonicalTrailPayload(shuffled)).toBe(canonicalTrailPayload(FIELDS));
     const keys = Object.keys(JSON.parse(canonicalTrailPayload(FIELDS)));
-    expect(keys).toEqual([...BATTO_PAYLOAD_KEYS]);
+    expect(keys).toEqual([...BATO_PAYLOAD_KEYS]);
   });
 
   test('null-normalizes missing fields', () => {
@@ -91,7 +91,7 @@ describe('createTrailArtifact + verifyTrailArtifact roundtrip', () => {
 
   test('checksum covers the whole envelope and unwraps cleanly', async () => {
     const artifact = await createTrailArtifact(FIELDS, fakeSign);
-    const { valid } = unwrapWithChecksum(artifact, PROTOCOL_DOMAIN.BATTO);
+    const { valid } = unwrapWithChecksum(artifact, PROTOCOL_DOMAIN.BATO);
     expect(valid).toBe(true);
   });
 });
@@ -115,7 +115,7 @@ describe('refusal paths — no silent degradation', () => {
     // re-wrap a bad signature under a FRESH valid checksum — isolates the crypto layer
     const bad = { ...artifact, signature: JSON.stringify({ sig: 'AAAA', epoch: 42 }) };
     delete bad.ypc27;
-    const rewrapped = wrapWithChecksum(bad, PROTOCOL_DOMAIN.BATTO);
+    const rewrapped = wrapWithChecksum(bad, PROTOCOL_DOMAIN.BATO);
     const result = await verifyTrailArtifact(rewrapped, fakeVerify);
     expect(result.valid).toBe(false);
     expect(result.reason).toBe('SIGNATURE_INVALID');
