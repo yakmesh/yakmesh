@@ -975,7 +975,7 @@ curl -X POST http://localhost:3080/api/update/apply</code></pre>
                         TTY). Headless nodes answer via loopback-only endpoints:
                         <code>POST /api/update/accept</code> or <code>/api/update/decline</code>.</li>
                     <li><strong>Fetch + verify</strong> — on accept, the package bytes are pulled from the
-                        announcer and verified against the <code>packageSha256</code> inside the signed
+                        announcer and verified against the <code>packageHash</code> inside the signed
                         proposal, then staged at <code>data/pending-update/package.zip</code>.</li>
                     <li><strong>Staged swap</strong> — the node writes <code>data/act-restart.json</code>
                         and exits cleanly; <code>yakmesh-run</code> re-verifies the staged zip against
@@ -987,11 +987,10 @@ curl -X POST http://localhost:3080/api/update/apply</code></pre>
                 <h4 class="font-semibold mb-3">Announcing a release (landmark operator)</h4>
                 <pre class="language-bash mb-4"><code>curl -X POST http://localhost:3080/api/update/announce \
      -H 'Content-Type: application/json' \
-     -d '{"newCodeHash":"&lt;sha256-of-release&gt;","changelog":"v3.5.15 — …",
+     -d '{"newCodeHash":"&lt;scan-hex-of-release&gt;","changelog":"v3.5.15 — …",
           "packagePath":"./dist/yakmesh-3.5.15.zip"}'</code></pre>
                 <p class="text-mountain-300 mb-4">
-                    <code>newCodeHash</code> is the announced network fingerprint; the package's own
-                    sha256+size are folded into the signed proposal automatically when
+                    <code>newCodeHash</code> is the announced network fingerprint; the package's own sha3-256+size are folded into the signed proposal automatically when
                     <code>packagePath</code> is given.
                 </p>
 
@@ -1010,8 +1009,7 @@ curl -X POST http://localhost:3080/api/update/apply</code></pre>
                 </p>
                 <p class="text-mountain-300 mb-4">
                     After a landed upgrade the node witnesses itself to the mesh exactly once per generation
-                    with a signed <code>upgrade:landed</code> rumor carrying the network, generation, package
-                    sha256 and epoch. Because the mesh is fingerprint-gated, the rumor can only transport
+                    with a signed <code>upgrade:landed</code> rumor carrying the network, generation, package hash and epoch. Because the mesh is fingerprint-gated, the rumor can only transport
                     between nodes running identical code — receiving it <em>is</em> the cryptographic
                     same-files proof. Peers journal the signed witness verbatim to
                     <code>data/upgrade-witnesses.jsonl</code> and surface witnessed landings in
@@ -1028,7 +1026,7 @@ curl -X POST http://localhost:3080/api/update/apply</code></pre>
                         <tr><td><code>GET /api/update</code></td>
                             <td>Pending offer, staged package, trust pins, supervised flag</td></tr>
                         <tr><td><code>data/pending-update/</code></td>
-                            <td>Staged <code>package.zip</code> + <code>offer.json</code> (expected sha256)</td></tr>
+                            <td>Staged <code>package.zip</code> + <code>offer.json</code> (expected sha3-256)</td></tr>
                         <tr><td><code>data/rollback-&lt;ts&gt;/</code></td>
                             <td>Pre-swap backup — copy files back to revert, or let boot-grace do it</td></tr>
                         <tr><td><code>data/supervisor.log</code></td>

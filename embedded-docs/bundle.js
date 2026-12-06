@@ -6,7 +6,7 @@
  * Regenerate with: npm run build:docs
  * Source: website/docs/
  * 
- * @generated 2026-12-06T00:11:55.830Z
+ * @generated 2026-12-06T00:34:06.534Z
  * @module embedded-docs/bundle
  */
 
@@ -14,7 +14,7 @@
  * Master hash of the entire documentation bundle.
  * Computed as: SHA3-256(sorted individual file hashes joined)
  */
-export const BUNDLE_HASH = 'ac3541106da5b868bba6c972caa48f89e37839c364972e809ecc31ad4096dfbc';
+export const BUNDLE_HASH = '1c9e5162a081e166248aa7719a55076b73a515dfa26208809734e4cacdf58734';
 
 /**
  * Version of the documentation bundle.
@@ -25,7 +25,7 @@ export const BUNDLE_VERSION = '3.5.30';
 /**
  * Build timestamp (ISO 8601)
  */
-export const BUNDLE_BUILT_AT = '2026-12-06T00:11:55.830Z';
+export const BUNDLE_BUILT_AT = '2026-12-06T00:34:06.534Z';
 
 /**
  * Index of all files in the documentation bundle.
@@ -344,8 +344,8 @@ export const FILE_INDEX = {
     "contentType": "image/svg+xml"
   },
   "bato.html": {
-    "hash": "6a7f6c7a079afd02d9ef816839029029dfea263aab0045c03575da10155a0f62",
-    "size": 46133,
+    "hash": "9857b6f5bcb76b6db37d2ad3c9aa1e09d7c66d007861f8de31cfd4d14e9abf1a",
+    "size": 46131,
     "contentType": "text/html; charset=utf-8"
   },
   "c2c.html": {
@@ -354,8 +354,8 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "cli.html": {
-    "hash": "b701a38d566ce96659f4049574977e7c44fc004640f2cf472d99a5fb38dcb0f0",
-    "size": 83842,
+    "hash": "91fdb06ced19e2329e40837139b6c93b7436ef17781328e8ee09074ddc3843a3",
+    "size": 83804,
     "contentType": "text/html; charset=utf-8"
   },
   "configuration.html": {
@@ -369,8 +369,8 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "darshan.html": {
-    "hash": "586d6fff15debd846c0411270a05254f2497693808c24f8478f99a015260b4fe",
-    "size": 54825,
+    "hash": "0a888c53b3c752e04a7c3847dadac0f0aa2176904b0950803349acbad159ae95",
+    "size": 54859,
     "contentType": "text/html; charset=utf-8"
   },
   "dharma.html": {
@@ -394,8 +394,8 @@ export const FILE_INDEX = {
     "contentType": "application/javascript; charset=utf-8"
   },
   "doko.html": {
-    "hash": "55ca17ff1f9e1ceb0ae163f511c4f58a79975d294f5a33aa55fe830dfabe3b85",
-    "size": 49125,
+    "hash": "e70f3c1da784fd6ed199993fdf5f094be958954bf5b19fe4f8724900edefb834",
+    "size": 49151,
     "contentType": "text/html; charset=utf-8"
   },
   "favicon.ico": {

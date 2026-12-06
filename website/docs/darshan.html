@@ -870,7 +870,7 @@ import { DarshanAttestation } from 'yakmesh/mesh/darshan';
 
 // Generated after viewing completes
 const attestation = new DarshanAttestation({
-  contentHash: 'sha256:abc...',
+  contentHash: 'a94f3c21e8…',  // sha3-256 hex
   viewerId: viewerNode.id,
   hostId: hostNode.id,
   streamId: stream.id,
@@ -943,7 +943,7 @@ const chunk = new DarshanChunk({
   streamId,
   sequenceNumber: 250,
   data: encryptedBytes,
-  hash: 'sha256:xyz...',  // Verify integrity
+  hash: 'c71bd490fe…',  // sha3-256 hex — verify integrity
 });
         </code></pre>
       </section>

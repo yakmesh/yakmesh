@@ -200,7 +200,7 @@ function applyPendingUpdate() {
   const { overlaid, written, quarantined, rollbackDir } = applyUpgradePackage(
     zipEntries(pkg),
     { root: ROOT, dataDir: DATA, log: (m) => console.log(`[yakmesh-run] ${m}`) });
-  console.log(`[yakmesh-run] update applied: ${overlaid} files${quarantined ? `, ${quarantined} leftover(s) quarantined` : ''}, sha256 ${sha.slice(0, 16)}…, rollback → ${rollbackDir ? relative(ROOT, rollbackDir) : 'none'}`);
+  console.log(`[yakmesh-run] update applied: ${overlaid} files${quarantined ? `, ${quarantined} leftover(s) quarantined` : ''}, sha3 ${sha.slice(0, 16)}…, rollback → ${rollbackDir ? relative(ROOT, rollbackDir) : 'none'}`);
   // yakos-notes: tell the operator the upgrade EXECUTED — the consent
   // they gave (or the rehearsal they armed) is now visible reality.
   // Fire-and-forget: the event loop turns plenty before respawn, and
