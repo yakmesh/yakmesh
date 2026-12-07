@@ -718,10 +718,7 @@
       <li><a href="yak-protocol.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-yak"/></svg> <span>YAK://</span></a></li>
       <li><a href="annex.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-annex"/></svg> <span>ANNEX</span></a></li>
       <li><a href="jhilke.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-jhilke"/></svg> <span>JHILKE</span></a></li>
-      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT</span></a></li>
-      <li><a href="attestation.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-attestation"/></svg> <span>Attestation</span></a></li>
-      <li><a href="echo-challenge.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-echo-challenge"/></svg> <span>Echo Challenge</span></a></li>
-      <li><a href="tme.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-tme"/></svg> <span>TME</span></a></li>
+      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT Operations</span></a></li>
       <li><a href="nakpak.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-nakpak"/></svg> <span>NAKPAK</span></a></li>
       <li><a href="namche.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-namche"/></svg> <span>NAMCHE</span></a></li>
       <li><a href="doko.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-doko"/></svg> <span>DOKO</span></a></li>
@@ -842,7 +839,7 @@
       <section class="mb-12">
         <h2 class="text-2xl font-bold mb-4" id="transfer">3. Transfer — the Mesh Delivers Its Own Future</h2>
         <p class="text-mountain-300 mb-4">
-          Consenting nodes fetch the package <em>from the mesh itself</em> — no CDN, no download server, no external dependency. The announcer encodes the package into <a href="tme.html" class="theme-accent">TME temporal slices</a>: hash-chained, self-authenticating fragments that ride the direct lifeline wire between peers.
+          Consenting nodes fetch the package <em>from the mesh itself</em> — no CDN, no download server, no external dependency. The announcer encodes the package into <a href="mani.html#tme" class="theme-accent">TME temporal slices</a>: hash-chained, self-authenticating fragments that ride the direct lifeline wire between peers.
         </p>
         <p class="text-mountain-300 mb-4">
           The transfer machinery is engineered for hostile reality: lost slices are healed by reconstruction requests, the assembled package is verified byte-exact against the SHA3-256 inside the signed proposal, and anything that fails verification is refused before staging. In the first production validation, a 36&nbsp;MB package crossed the mesh in 17 seconds.

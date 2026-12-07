@@ -6,8 +6,8 @@
     <link rel="icon" href="favicon.ico" sizes="32x32">
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
-    <title>ACT | YAKMESH Documentation</title>
-    <meta name="description" content="AGUWA Coordinated Transition — the round protocol by which the mesh agrees on a moment and keeps it: gossip topics, state machine, epoch lock, transfer gate, supersession.">
+    <title>ACT Operations | YAKMESH Documentation</title>
+    <meta name="description" content="The operator's runbook for coordinated transitions — announce, consent, monitor, correct. Protocol depth in AGUWA.">
     <link rel="stylesheet" href="tailwind.min.css">
     <link rel="stylesheet" href="prism-tomorrow.min.css" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="prism-tomorrow.min.css"></noscript>
@@ -24,7 +24,7 @@
     <!-- Open Graph -->
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Yakmesh Documentation">
-    <meta property="og:title" content="ACT — Yakmesh">
+    <meta property="og:title" content="ACT Operations — Yakmesh">
     <meta property="og:description" content="AGUWA Coordinated Transition — the round protocol by which the mesh agrees on a moment and keeps it: gossip topics, state machine, epoch lock, transfer gate, supersession.">
     <meta property="og:url" content="https://yakmesh.dev/docs/act.html">
     <link rel="canonical" href="https://yakmesh.dev/docs/act.html">
@@ -710,7 +710,7 @@
     <ul class="sidebar-nav">
       <li class="sidebar-section"><span>📘 Guides</span></li>
       <li><a href="index.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-home"/></svg> <span>Overview</span></a></li>
-      <li><a href="getting-started.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>Getting Started</span></a></li>
+      <li><a href="getting-started.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>Getting Started</span></a></li>
       <li><a href="sarai.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-rocket"/></svg> <span>SARAI</span></a></li>
       <li><a href="tutorials.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-book"/></svg> <span>Tutorials</span></a></li>
       <li><a href="gumba-tutorial.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-gumba"/></svg> <span>GUMBA Tutorial</span></a></li>
@@ -718,10 +718,7 @@
       <li><a href="yak-protocol.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-yak"/></svg> <span>YAK://</span></a></li>
       <li><a href="annex.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-annex"/></svg> <span>ANNEX</span></a></li>
       <li><a href="jhilke.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-jhilke"/></svg> <span>JHILKE</span></a></li>
-      <li><a href="act.html" class="active"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT</span></a></li>
-      <li><a href="attestation.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-attestation"/></svg> <span>Attestation</span></a></li>
-      <li><a href="echo-challenge.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-echo-challenge"/></svg> <span>Echo Challenge</span></a></li>
-      <li><a href="tme.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-tme"/></svg> <span>TME</span></a></li>
+      <li><a href="act.html" class="active"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT Operations</span></a></li>
       <li><a href="nakpak.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-nakpak"/></svg> <span>NAKPAK</span></a></li>
       <li><a href="namche.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-namche"/></svg> <span>NAMCHE</span></a></li>
       <li><a href="doko.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-doko"/></svg> <span>DOKO</span></a></li>
@@ -783,84 +780,56 @@
       <div class="flex items-center gap-3 mb-4">
         <svg class="doc-icon hero-icon" aria-hidden="true"><use href="#icon-act"/></svg>
         <div>
-          <h1 class="text-4xl font-bold">ACT</h1>
-          <p class="theme-accent">AGUWA Coordinated Transition</p>
-          <p class="text-sm text-mountain-400 mt-1">अगुवा — <em>the one who leads</em> — the round protocol by which the mesh agrees on a moment, and keeps it</p>
+          <h1 class="text-4xl font-bold">ACT Operations</h1>
+          <p class="theme-accent">Performing a Coordinated Transition</p>
+          <p class="text-sm text-mountain-400 mt-1">the operator's runbook — propose, consent, monitor, correct. Protocol depth lives in <a href="aguwa.html#act" class="theme-accent">AGUWA</a></p>
         </div>
       </div>
-      <p class="text-xl text-mountain-300 mb-4">ACT is the wire-level round protocol underneath SARAI's coordination step: five gossip topics, a strict state machine, an epoch-locked quorum decision, and a transfer gate that refuses to arm on bytes it has not verified. It is how a sovereign mesh turns "an update exists" into "everyone moved, together, at the agreed second" — with proof.</p>
+      <p class="text-xl text-mountain-300 mb-4">This page is how you actually move the mesh: announcing a round, taking consent, watching convergence, and recovering when something holds. The wire protocol underneath — topics, state machine, epoch lock — is documented in <a href="aguwa.html#act" class="theme-accent">AGUWA § ACT</a>; this is the operations surface.</p>
       <span class="inline-block text-xs theme-badge px-2 py-1 rounded mb-8"><span data-docver>v3.5.30</span></span>
 
       <div class="feature-box">
-        <h2>Why a Round Protocol at All</h2>
-        <p>A centralized service updates when the operator decides. A mesh has no operator — every node is sovereign, and the network identity <em>is</em> the codebase fingerprint, so a node on the wrong build cannot peer at all. The cohort must move together, by consent, at a moment agreed in advance. Agreement about a future moment is a consensus problem, and ACT is the consensus machine: small, explicit, and entirely gossip-driven. There is no coordinator node, no leader election, no hidden state — only rounds, witnessed.</p>
-      </div>
-
-      <div class="feature-box">
-        <h2>The Five Gossip Topics</h2>
-        <p>ACT's entire wire surface is five topics on the mesh's rumor layer:</p>
-        <table>
-          <thead><tr><th>Topic</th><th>Meaning</th></tr></thead>
-          <tbody>
-            <tr><td><code>act:proposal</code></td><td>A round exists — the package hash, the execution epoch, the terms. Signed by the proposer.</td></tr>
-            <tr><td><code>act:consent</code></td><td>A sovereign operator's round-bound yes. Sealed into the attestation trail — never implicit, never inherited.</td></tr>
-            <tr><td><code>act:state</code></td><td>Readiness transitions as peers advance through PREPARE → READY → SWITCH. How the quorum becomes visible.</td></tr>
-            <tr><td><code>act:execute</code></td><td>The epoch has arrived and the quorum held — the coordinated fire signal.</td></tr>
-            <tr><td><code>act:abort</code></td><td>The round dies — quorum failed, superseded, or invalidated. A dead round must die completely so the next one can live.</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="feature-box">
-        <h2>The State Machine</h2>
-        <p>Every node walks the same strict ladder, and every transition is gossiped:</p>
+        <h2>Before You Announce</h2>
         <ul>
-          <li><strong>PREPARE</strong> — the round is adopted. The node fetches the package and holds here until the bytes are verified. This is the transfer gate, and it does not care how long it waits: <em>PREPARE cannot end on missing or wrong bytes, ever.</em></li>
-          <li><strong>READY</strong> — the staged zip verifies byte-exact against the hash bound in the proposal. The node is armed and waiting for the epoch.</li>
-          <li><strong>SWITCH</strong> — quorum confirmed: all peers ready. The node commits to the execution epoch and nothing short of abort can recall it.</li>
+          <li><strong>Build the package</strong> — <code>scripts/build-package.sh</code> archives the committed tree, generates the manifest, verifies every file. The package hash is the round's identity.</li>
+          <li><strong>Deploy it first</strong> — the announcer must run the bits it proposes. A round for bytes you do not run is theater.</li>
+          <li><strong>Know your trust</strong> — only operator-pinned announcers can propose. The mesh does not take upgrade proposals from strangers.</li>
         </ul>
-        <p>Below the protocol, the supervisor carries the execution: overlay the verified tree, restart, prove the landing. ACT decides <em>when</em>; SARAI decides <em>how</em>; neither does the other's job.</p>
       </div>
 
       <div class="feature-box">
-        <h2>The Epoch Lock — One Instant, Agreed in Advance</h2>
-        <p>The quorum decision happens at a single epoch boundary chosen when the round is proposed — never sliding, never renegotiated mid-round. This is what makes coordination provable rather than vibes: either the quorum existed at that instant or it did not. A quorum that fails to form does not linger as a zombie — <em>the round aborts, completely, so the next round can live.</em> Dead rounds are not ambiguous rounds; the state machine has no hospice ward.</p>
+        <h2>The Lifecycle, Operator's-Eye</h2>
+        <ul>
+          <li><strong>1. Announce</strong> — the signed proposal gossips out: package hash, execution epoch, terms. Peers see the offer within a second on a healthy mesh. Live rounds re-announce roughly every ninety seconds — a peer that missed the first one heals automatically.</li>
+          <li><strong>2. Consent</strong> — each operator's yes is a deliberate act, round-bound, sealed into the attestation trail. It arrives through the node's own surfaces (yaknotes or the bay). No environment variable answers for the operator — scripted consent is not consent.</li>
+          <li><strong>3. Transfer</strong> — consented nodes pull the package from the mesh itself. TME reconstruction covers gaps; drain-aware pacing keeps the overlay alive under the flood.</li>
+          <li><strong>4. Gate</strong> — every node holds PREPARE until its staged bytes verify byte-exact against the proposed hash. Expect this to take minutes on a large package. A hold here is the gate doing its job, not a failure.</li>
+          <li><strong>5. Convergence</strong> — READY → SWITCH as quorum forms. At the epoch, execution fires coordinated — seconds apart across the mesh — and nodes land on the new generation and re-peer.</li>
+        </ul>
       </div>
 
       <div class="feature-box">
-        <h2>Same-Proposer Supersession</h2>
-        <p>A proposer who issues a new round automatically invalidates their own stale one — at the state machine and at the accept pipeline, by design. This closes the zombie-round deadlock: a proposer who botches an announce (wrong hash, wrong epoch) corrects it by simply announcing correctly, and the mesh follows the newer word of the same voice. Sovereignty is preserved — no peer can supersede another peer's round, only the proposer their own.</p>
-        <div class="theme-callout border-l-4 p-4 my-4 rounded-r">
-          <p class="text-sm"><strong>Implementation note:</strong> re-gossiped duplicates of the <em>same</em> offer do not supersede anything — the guard triggers only on a genuinely different, newer offer key. The mesh re-announces live rounds roughly every ninety seconds as a healing measure; supersession must never fire on the heal.</p>
-        </div>
+        <h2>Monitoring a Round</h2>
+        <p>Watch the node's own journal and API surfaces: offer receipt, consent registration, transfer progress, gate state, quorum transitions. The honest signals:</p>
+        <ul>
+          <li><code>PREPARE held — package transfer incomplete</code> — normal during the flood; alarming only if transfer progress has stopped.</li>
+          <li><strong>Transfer progress lines</strong> — should advance steadily under pacing. A stalled progress line with a live mesh means investigate the wire, not the gate.</li>
+          <li><strong>READY → SWITCH</strong> — quorum forming. If one node lags, the rest wait; the epoch does not move.</li>
+        </ul>
       </div>
 
       <div class="feature-box">
-        <h2>The Transfer Gate — No Hollow Readiness</h2>
-        <p>ACT binds the package hash into the proposal itself, and PREPARE holds until the staged artifact verifies byte-exact (sha3-256) against it. This single rule eliminates the entire class of failure where nodes arm on partial transfers and then execute divergent bytes. In validation it did exactly its designed job: the mesh held <code>PREPARE — package transfer incomplete</code> rather than execute on bytes that never arrived — and when the transfer defect was fixed, the same gate passed in sixty-three seconds on verified bytes. A gate that never holds is not a gate; a gate that holds is the reason the mesh can be trusted.</p>
+        <h2>Correcting a Botched Round</h2>
+        <p>Announced the wrong hash or a broken epoch? Do not patch, do not restart state machines by hand — <strong>announce correctly</strong>. A newer round from the same proposer automatically supersedes the stale one, at the state machine and at the accept pipeline. The mesh follows the newer word of the same voice. Note that re-gossiped duplicates of the same offer never supersede anything — only a genuinely different, newer round key does.</p>
       </div>
 
       <div class="feature-box">
-        <h2>What the Mesh Witnessed — v3.5.30 Validation</h2>
-        <p>Before v3.5.30 the full arc had never completed live. On 2026-12-06 it completed, every link measured on the production mesh:</p>
-        <table>
-          <thead><tr><th>Time (UTC)</th><th>Event</th></tr></thead>
-          <tbody>
-            <tr><td>21:36:19</td><td>Round announced — offer in the peer's hands in 0.4 seconds</td></tr>
-            <tr><td>21:38</td><td>Operator consent — round-bound, attested, a deliberate human act</td></tr>
-            <tr><td>21:39–21:40</td><td>Drain-paced transfer — 36 MB across the overlay in ~63 seconds, zero stall</td></tr>
-            <tr><td>21:40:12</td><td>Package verified byte-exact and staged — the gate passes</td></tr>
-            <tr><td>21:40:25</td><td>Both nodes READY → SWITCH — quorum converged</td></tr>
-            <tr><td>21:41:22 / 21:41:25</td><td>Coordinated execution — <strong>three seconds apart</strong> across the mesh</td></tr>
-            <tr><td>21:41:48</td><td>Both nodes back up on the new generation, peering re-formed</td></tr>
-          </tbody>
-        </table>
-        <p>That is the standard ACT is held to: not that it compiles, not that the states exist, but that a sovereign mesh moved house together in three seconds of shared time — and could prove it afterward.</p>
-      </div>
-
-      <div class="feature-box">
-        <h2>Operator Surface</h2>
-        <p>Rounds are announced by trusted announcers (an operator-pinned trust list — the mesh does not take upgrade proposals from strangers). Consent arrives through the node's own surfaces — the yaknotes notification or the bay — and is always a deliberate act, round-bound, never inherited from a previous round. Scripted consent is not consent: no environment variable and no pipe can answer for the operator. The mesh asks; the human decides; the protocol keeps the word of both.</p>
+        <h2>What You Must Never Do</h2>
+        <ul>
+          <li>Never inject bytes into a staging area out-of-band — the supervisor gates execution against the attested consent binding, and foreign bytes are a refused overlay, not an upgrade.</li>
+          <li>Never force-consent on behalf of operators — consent is sovereignty, and the trail records what the mesh actually agreed to.</li>
+          <li>Never treat a held PREPARE as a bug to be bypassed — the gate is the reason coordinated execution can be trusted at all.</li>
+        </ul>
       </div>
 
       </main>

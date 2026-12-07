@@ -740,10 +740,7 @@
       <li><a href="yak-protocol.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-yak"/></svg> <span>YAK://</span></a></li>
       <li><a href="annex.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-annex"/></svg> <span>ANNEX</span></a></li>
       <li><a href="jhilke.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-jhilke"/></svg> <span>JHILKE</span></a></li>
-      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT</span></a></li>
-      <li><a href="attestation.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-attestation"/></svg> <span>Attestation</span></a></li>
-      <li><a href="echo-challenge.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-echo-challenge"/></svg> <span>Echo Challenge</span></a></li>
-      <li><a href="tme.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-tme"/></svg> <span>TME</span></a></li>
+      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT Operations</span></a></li>
       <li><a href="nakpak.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-nakpak"/></svg> <span>NAKPAK</span></a></li>
       <li><a href="namche.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-namche"/></svg> <span>NAMCHE</span></a></li>
       <li><a href="doko.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-doko"/></svg> <span>DOKO</span></a></li>
@@ -1445,8 +1442,44 @@ const pattern = trackDisagreementPattern(history, 'abc123', analysis);
         </div>
       </section>
 
-            <!-- Journey Navigation -->
-                                                                                                                                                                                                                                                                                    <div class="border-t border-mountain-700 mt-12 pt-8">
+            <section class="mb-12" id="witness">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-2">
+          <svg class="doc-icon inline-icon" width="24" height="24" aria-hidden="true"><use href="#icon-attestation" /></svg>
+          Signed Witnessing — Attestation and Peer-Measured Conformance
+        </h2>
+        <p class="text-mountain-300 mb-4">
+          Everything SAKSHI observes becomes durable the same way: a signed witness statement — <em>I, attester A,
+          witnessed this</em> — gossiped, counted by distinct attester, and frozen in epoch time. The structural rule
+          is the inversion at the heart of the mesh's honesty: what a node says about itself carries nothing; what
+          witnesses sign about it carries everything. Freezing is what makes history real — a witness record that can
+          still be edited later is a draft, not a record.
+        </p>
+        <p class="text-mountain-300 mb-4">
+          The same primitive seals operator consent during coordinated upgrades: the round-bound yes of a sovereign
+          operator is a signed witness statement too, and it enters the BATO trail under exactly this discipline —
+          signed by the witness, counted by the network, frozen by epoch, portable as proof.
+        </p>
+
+        <h3 class="text-xl font-semibold mb-3 mt-6">Echo Challenge — the Challenger Holds the Stopwatch</h3>
+        <p class="text-mountain-300 mb-4">
+          Witnessing compute honestly has a second hole: every timing proof a node presents about itself is
+          self-measured — the node holds its own stopwatch. Echo Challenge hands that stopwatch to a peer. The
+          challenger issues a nonce-derived work batch; the responder computes it; the challenger's clock measures the
+          elapsed time, minus the network median that echo-ranging's LatencyTracker maintains continuously. Padding
+          below physics is impossible because the work is challenger-chosen; outsourcing self-defeats because the extra
+          hop is exactly what the measurement sees.
+        </p>
+        <p class="text-mountain-300 mb-4">
+          The batch runs through the pq-bridge MKC — bit-accurate across CPU, GPU, and NPU — so measured time reflects
+          silicon, not the interpreter, and a node that cannot reach its bridge answers <em>degraded</em>: legible, not
+          fatal. Challenge traffic moves by direct sendTo, never rumor — multi-hop jitter would swamp millisecond
+          compute signals. Every result is end-to-end signed (ML-DSA), binding nodeId to pubkey: not a claim, a
+          witnessed transcript artifact.
+        </p>
+      </section>
+
+      <!-- Journey Navigation -->
+                                                                                                                                                                                                                                                                                          <div class="border-t border-mountain-700 mt-12 pt-8">
         <h2 class="text-xl font-bold mb-6">Continue the Journey</h2>
         <div class="flex flex-col sm:flex-row gap-4">
           <a href="ypc27.html" class="flex-1 block bg-mountain-800 border border-mountain-700 rounded-xl p-4 hover:border-theme-accent transition group">

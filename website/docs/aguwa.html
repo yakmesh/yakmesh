@@ -748,10 +748,7 @@
       <li><a href="yak-protocol.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-yak"/></svg> <span>YAK://</span></a></li>
       <li><a href="annex.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-annex"/></svg> <span>ANNEX</span></a></li>
       <li><a href="jhilke.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-jhilke"/></svg> <span>JHILKE</span></a></li>
-      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT</span></a></li>
-      <li><a href="attestation.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-attestation"/></svg> <span>Attestation</span></a></li>
-      <li><a href="echo-challenge.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-echo-challenge"/></svg> <span>Echo Challenge</span></a></li>
-      <li><a href="tme.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-tme"/></svg> <span>TME</span></a></li>
+      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT Operations</span></a></li>
       <li><a href="nakpak.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-nakpak"/></svg> <span>NAKPAK</span></a></li>
       <li><a href="namche.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-namche"/></svg> <span>NAMCHE</span></a></li>
       <li><a href="doko.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-doko"/></svg> <span>DOKO</span></a></li>
@@ -1135,8 +1132,66 @@ if (peerCount &gt; WORKER_THRESHOLD) {
         </div>
       </section>
 
+      <section class="mb-12" id="act">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-2">
+          <svg class="doc-icon inline-icon" width="24" height="24" aria-hidden="true"><use href="#icon-act" /></svg>
+          ACT — AGUWA Coordinated Transition
+        </h2>
+        <p class="text-mountain-300 mb-4">
+          Phase coupling keeps the mesh in step; ACT spends that synchrony on the hardest coordination problem a
+          sovereign network has: moving every node to a new codebase at one agreed moment. It is AGUWA's round protocol —
+          five gossip topics, a strict state machine, and an epoch-locked quorum decision, with no coordinator node and
+          no hidden state. For the operator's runbook — how to actually propose, consent, and monitor a round — see
+          <a href="act.html" class="theme-accent">the ACT operations page</a>.
+        </p>
+
+        <h3 class="text-xl font-semibold mb-3 mt-6">The Five Gossip Topics</h3>
+        <p class="text-mountain-300 mb-4">ACT's entire wire surface rides the rumor layer as five topics:</p>
+        <ul class="list-disc list-inside text-mountain-300 space-y-2 mb-4">
+          <li><code class="text-sm bg-mountain-800 px-1 rounded">act:proposal</code> — a round exists: package hash, execution epoch, terms. Signed by the proposer.</li>
+          <li><code class="text-sm bg-mountain-800 px-1 rounded">act:consent</code> — a sovereign operator's round-bound yes, sealed into the attestation trail.</li>
+          <li><code class="text-sm bg-mountain-800 px-1 rounded">act:state</code> — readiness transitions (PREPARE → READY → SWITCH); how the quorum becomes visible.</li>
+          <li><code class="text-sm bg-mountain-800 px-1 rounded">act:execute</code> — the epoch arrived and the quorum held: the coordinated fire signal.</li>
+          <li><code class="text-sm bg-mountain-800 px-1 rounded">act:abort</code> — the round dies. A dead round must die completely so the next one can live.</li>
+        </ul>
+
+        <h3 class="text-xl font-semibold mb-3 mt-6">The State Machine</h3>
+        <ul class="list-disc list-inside text-mountain-300 space-y-2 mb-4">
+          <li><strong>PREPARE</strong> — the round is adopted; the node fetches the package and holds until bytes verify. The transfer gate: PREPARE cannot end on missing or wrong bytes, ever.</li>
+          <li><strong>READY</strong> — the staged zip verifies byte-exact (sha3-256) against the hash bound in the proposal. Armed, waiting for the epoch.</li>
+          <li><strong>SWITCH</strong> — quorum confirmed. Committed; nothing short of abort recalls it.</li>
+        </ul>
+
+        <h3 class="text-xl font-semibold mb-3 mt-6">The Epoch Lock</h3>
+        <p class="text-mountain-300 mb-4">
+          The quorum decision happens at a single epoch boundary fixed when the round is proposed — never sliding,
+          never renegotiated. Either the quorum existed at that instant or it did not; a quorum that fails to form does
+          not linger as a zombie — the round aborts completely so the next round can live. This is what makes
+          coordination provable rather than approximate, and it is only possible because AGUWA's phase coupling already
+          keeps the cohort inside a shared time.
+        </p>
+
+        <h3 class="text-xl font-semibold mb-3 mt-6">Same-Proposer Supersession</h3>
+        <p class="text-mountain-300 mb-4">
+          A proposer who issues a new round automatically invalidates their own stale one — at the state machine and at
+          the accept pipeline. A botched announce is corrected by simply announcing correctly; no peer can supersede
+          another's round, only the proposer their own. Re-gossiped duplicates of the same offer never trigger it —
+          the guard fires only on a genuinely different, newer offer key, since live rounds re-announce roughly every
+          ninety seconds as a healing measure.
+        </p>
+
+        <h3 class="text-xl font-semibold mb-3 mt-6">Measured Validation — v3.5.30</h3>
+        <p class="text-mountain-300 mb-4">
+          On 2026-12-06 the full arc completed live on the production mesh for the first time: offer in the peer's hands
+          0.4 seconds after announce, consent attested, 36 MB transferred across the overlay in ~63 seconds under
+          drain-aware pacing, byte-exact verification, quorum convergence — and coordinated execution
+          <strong>three seconds apart</strong> across nodes, both landing healthy on the new generation. That is the
+          standard this protocol is held to.
+        </p>
+      </section>
+
       <!-- Journey Navigation -->
-                                                                                                            <div class="border-t border-mountain-700 mt-12 pt-8">
+                                                                                                                  <div class="border-t border-mountain-700 mt-12 pt-8">
         <h2 class="text-xl font-bold mb-6">Continue the Journey</h2>
         <div class="flex flex-col sm:flex-row gap-4">
           <a href="mani.html" class="flex-1 block bg-mountain-800 border border-mountain-700 rounded-xl p-4 hover:border-theme-accent transition group">

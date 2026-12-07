@@ -720,10 +720,7 @@
       <li><a href="yak-protocol.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-yak"/></svg> <span>YAK://</span></a></li>
       <li><a href="annex.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-annex"/></svg> <span>ANNEX</span></a></li>
       <li><a href="jhilke.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-jhilke"/></svg> <span>JHILKE</span></a></li>
-      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT</span></a></li>
-      <li><a href="attestation.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-attestation"/></svg> <span>Attestation</span></a></li>
-      <li><a href="echo-challenge.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-echo-challenge"/></svg> <span>Echo Challenge</span></a></li>
-      <li><a href="tme.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-tme"/></svg> <span>TME</span></a></li>
+      <li><a href="act.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-act"/></svg> <span>ACT Operations</span></a></li>
       <li><a href="nakpak.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-nakpak"/></svg> <span>NAKPAK</span></a></li>
       <li><a href="namche.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-namche"/></svg> <span>NAMCHE</span></a></li>
       <li><a href="doko.html"><svg class="doc-icon" aria-hidden="true"><use href="#icon-doko"/></svg> <span>DOKO</span></a></li>
@@ -1072,8 +1069,34 @@ import { TimeSourceDetector, TimeTrustLevel, PhaseTolerance } from 'yakmesh/orac
         </div>
       </section>
 
-            <!-- Journey Navigation -->
-                                                                                                                                                                                                                                                                                    <div class="border-t border-mountain-700 mt-12 pt-8">
+            <section class="mb-12" id="tme">
+        <h2 class="text-2xl font-bold mb-4 flex items-center gap-2">
+          <svg class="doc-icon inline-icon" width="24" height="24" aria-hidden="true"><use href="#icon-tme" /></svg>
+          TME — Temporal Mesh Encoding
+        </h2>
+        <p class="text-mountain-300 mb-4">
+          MANI synchronizes the clocks; TME spends the synchrony. Where classical erasure coding spreads redundancy
+          across space — more copies, more paths — TME encodes data across <em>time</em>, exploiting what this mesh
+          uniquely possesses: atomically synchronized clocks, ML-DSA-65 time binding, and topology awareness. A mesh
+          is not deep space and not broadcast media: the sender is alive, the clocks agree, and a missing piece is a
+          request away — so redundancy can live in reconstruction across time rather than replication across space.
+        </p>
+        <p class="text-mountain-300 mb-4">
+          On the wire this is the machinery behind package transfer: the serving node floods slices, then continues
+          emitting reconstruction data — the temporal redundancy stream that lets the receiver repair gaps without
+          re-requesting every slice. The receiver assembles and verifies byte-exact; nothing arms on approximate
+          bytes. Since v3.5.30 the flood paces itself against socket drain — the difference between a 36 MB package
+          dying in flight and crossing the overlay in about a minute with every byte accounted for.
+        </p>
+        <p class="text-mountain-300 mb-4">
+          The encoding machinery lives in <code class="text-sm bg-mountain-800 px-1 rounded">mesh/temporal-encoder.js</code>,
+          bridged to the wire protocol by <code class="text-sm bg-mountain-800 px-1 rounded">mesh/tme-transport.js</code> —
+          see the <a href="mesh.html" class="theme-accent">mesh module documentation</a> for the implementation surface.
+        </p>
+      </section>
+
+      <!-- Journey Navigation -->
+                                                                                                                                                                                                                                                                                          <div class="border-t border-mountain-700 mt-12 pt-8">
         <h2 class="text-xl font-bold mb-6">Continue the Journey</h2>
         <div class="flex flex-col sm:flex-row gap-4">
           <a href="lama.html" class="flex-1 block bg-mountain-800 border border-mountain-700 rounded-xl p-4 hover:border-theme-accent transition group">
