@@ -373,14 +373,14 @@ export class MandalaNetwork {
         this._startPingLoop();
         return;
       } catch (err) {
-        if (err.code === 'EADDRINUSE' && attempt < maxRetries - 1) {
+        if (err.code === 'EADDRINUSE' && attempt < candidates.length - 1) {
           continue; // Try next port
         }
         throw err;
       }
     }
 
-    throw new Error(`Could not bind to any port in range ${basePort}-${basePort + maxRetries - 1}`);
+    throw new Error(`Could not bind to any port in range ${basePort}-${basePort + candidates.length - 1}`);
   }
 
   /**
