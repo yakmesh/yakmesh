@@ -30,7 +30,7 @@
  * - Hash obfuscation (iO-inspired) - oracle hash never exposed
  */
 
-import './utils/node-version-check.js'; // FIRST: fail loud on Node < 20.19 before deps evaluate
+import '../utils/node-version-check.js'; // FIRST: fail loud on Node < 20.19 before deps evaluate
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import crypto from 'node:crypto';
