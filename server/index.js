@@ -2904,16 +2904,8 @@ export class YakmeshNode {
       // Upgrade grace: when the loaded manifest describes a previous tree
       // (hash mismatch detected above), new files are code, not tampering —
       // hold for review instead of quarantining them mid-upgrade.
-      // Dev trees get the same protection as upgrade grace: the manifest is
-      // a build artifact — committing new files does not regenerate it, so
-      // every dev boot after a commit would otherwise quarantine the work
-      // itself (measured live 2026-12-08: bato.js, dharma-strike-bridge.js
-      // and the brand-new node-version-check.js eaten mid-test-suite). The
-      // .git presence is the established dev-tree signal — the same one
-      // codebase-lock uses to skip locking. Hold loudly, never quarantine.
-      const devTree = existsSync(join(import.meta.dirname, '..', '.git'));
       const staleResult = this.oracle.handleStaleFiles(result.unexpected,
-        { grace: this._actUpgradeDetected || devTree });
+        { grace: this._actUpgradeDetected });
       if (staleResult.mode === 'grace') {
         this._upgradeHeldFiles = staleResult.held;
       } else if (staleResult.handled > 0) {
