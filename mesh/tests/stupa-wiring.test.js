@@ -14,7 +14,12 @@ import {
   generateKeyPair,
   signMessage,
   verifySignature,
+  generateNodeId,
+  setCodebaseHash,
 } from '../../identity/node-key.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { receiptClaim, RECEIPT_VERDICT, DeliveryReceipt } from '../beacon-broadcast.js';
+import { STUPA_RECEIPT_CAP, SIZE_LIMITS } from '../message-validator.js';
 
 const selfKeys = generateKeyPair(new Uint8Array(32).fill(7));
 
@@ -154,7 +159,7 @@ describe('stupa wiring', () => {
     // arrival memory: the original signal arrived from peer-toward-origin
     net._stupaArrival.set('msg-xyz', 'peer-toward-origin');
 
-    const receipt = { messageId: 'msg-xyz', receiverNodeId: 'some-receiver', hopCount: 2, timestamp: Date.now(), hash: 'h' };
+    const receipt = new DeliveryReceipt({ messageId: 'msg-xyz', receiverNodeId: 'some-receiver', hopCount: 2 }).serialize();
     net._handleStupaReceipt({ type: MessageTypes.STUPA_RECEIPT, receipt }, 'peer-sideways');
 
     // forwarded toward the origin, not back to the sender
@@ -165,7 +170,7 @@ describe('stupa wiring', () => {
   test('receipt without reverse-path memory goes nowhere — no blind flooding', () => {
     const net = makeNet();
     const ws = addFakePeer(net, 'peer-a');
-    const receipt = { messageId: 'unknown-msg', receiverNodeId: 'r', hopCount: 1, timestamp: Date.now(), hash: 'h' };
+    const receipt = new DeliveryReceipt({ messageId: 'unknown-msg', receiverNodeId: 'r', hopCount: 1 }).serialize();
     net._handleStupaReceipt({ receipt }, 'peer-a');
     expect(receiptEnvelopes(ws).length).toBe(0);
   });
@@ -237,5 +242,172 @@ describe('stupa wiring', () => {
     expect(order).toEqual([0, 4]);
     expect(stupaEnvelopes(ws).length).toBe(2);
     expect(net.stupa.outboundQueue.size()).toBe(0);
+  });
+});
+
+// ── End-to-end receipt signatures (2026-12-08) ─────────────────────
+// Crypto-honest harness: real ML-DSA keys, a real derived nodeId, and the
+// codebase hash the derivation requires. The forged/binding/unsigned
+// verdicts are exercised through the REAL mesh-layer handler path.
+describe('stupa receipt end-to-end verification', () => {
+  setCodebaseHash('cd'.repeat(32));
+  const receiverKeys = generateKeyPair(new Uint8Array(32).fill(11));
+  const receiverPubHex = receiverKeys.publicKey;
+  const receiverNodeId = generateNodeId(hexToBytes(receiverKeys.publicKey));
+
+  function makeCryptoNet() {
+    const identity = {
+      identity: { nodeId: receiverNodeId, publicKey: receiverPubHex },
+      sign: (m) => signMessage(m, receiverKeys.secretKey),
+      signObject: (o) => ({ ...o, signature: 'testsig' }),
+      verify: (m, s, pk) => verifySignature(m, s, pk),
+      getPublicIdentity: () => ({ nodeId: receiverNodeId, name: 'self' }),
+      getPersistentId: () => 'self-persistent',
+    };
+    return new MandalaNetwork(identity, { wsPort: 0, rateLimiter: { maxHandshakesPerMinute: 100000 } });
+  }
+
+  /** Drive the engine's receive() with a foreign signal and return the emitted receipt. */
+  function receiveAndCapture(net, foreign) {
+    let captured = null;
+    const origEmit = net.emit.bind(net);
+    net.emit = (ev, ...args) => { if (ev === 'stupa-message') captured = captured; return origEmit(ev, ...args); };
+    // simpler: read the receipt off the engine path — receive() returns it
+    const result = net.stupa.receive(foreign);
+    return result.receipt;
+  }
+
+  test('receiver signs end-to-end — signature and embedded key present', () => {
+    const net = makeCryptoNet();
+    const receipt = receiveAndCapture(net, craftForeignSignal({ p: 'signed-proof' }));
+    expect(receipt.signature).toBeTruthy();
+    expect(receipt.publicKey).toBe(receiverPubHex);
+    expect(receipt.receiverNodeId).toBe(receiverNodeId);
+  });
+
+  test('verify chain: honest receipt yields VERIFIED verdict', () => {
+    const net = makeCryptoNet();
+    const receipt = receiveAndCapture(net, craftForeignSignal({ p: 'verify-me' }));
+    expect(net._verifyReceiptEndToEnd(receipt)).toBe(RECEIPT_VERDICT.VERIFIED);
+  });
+
+  test('tampered signature dies as FORGED — dropped, never forwarded', () => {
+    const net = makeCryptoNet();
+    addFakePeer(net, 'peer-ret');
+    net._stupaArrival.set('msg-x', 'peer-ret');
+    const receipt = receiveAndCapture(net, craftForeignSignal({ p: 'tamper' }));
+    const tampered = { ...receipt, signature: receipt.signature.replace(/.$/, c => c === 'A' ? 'B' : 'A') };
+    const ws = net.peers.get('peer-ret').ws;
+    const before = ws.sent.length;
+    net._handleStupaReceipt({ receipt: tampered }, 'peer-inbound');
+    expect(net._verifyReceiptEndToEnd(tampered)).toBe(RECEIPT_VERDICT.FORGED);
+    expect(ws.sent.length).toBe(before); // nothing forwarded
+  });
+
+  test('binding violation: valid signature under attacker key, victim nodeId — FORGED', () => {
+    const net = makeCryptoNet();
+    // attacker crafts a receipt CLAIMING the victim's nodeId but signs
+    // with their own key — cryptographically valid signature, broken
+    // identity binding. This is the exact HELLO-binding attack class.
+    const attackerKeys = generateKeyPair(new Uint8Array(32).fill(22));
+    const victimNodeId = generateNodeId(receiverKeys.publicKey);
+    const honest = receiveAndCapture(net, craftForeignSignal({ p: 'bind' }));
+    const forged = {
+      ...honest,
+      receiverNodeId: victimNodeId.replace(/.$/, c => c === 'a' ? 'b' : 'a'), // victim-shaped, not attacker
+    };
+    // recompute hash so structural check passes — the attack is binding-level
+    const rebound = new DeliveryReceipt({
+      messageId: forged.messageId,
+      receiverNodeId: forged.receiverNodeId,
+      receivedAt: forged.receivedAt,
+      hopCount: forged.hopCount,
+    });
+    const claim = receiptClaim(rebound);
+    forged.hash = rebound.hash;
+    forged.signature = signMessage(claim, attackerKeys.secretKey);
+    forged.publicKey = attackerKeys.publicKey;
+    expect(net._verifyReceiptEndToEnd(forged)).toBe(RECEIPT_VERDICT.FORGED);
+  });
+
+  test('unsigned receipt is transition reality — verdict passes, never dropped', () => {
+    const net = makeCryptoNet();
+    const unsignedEngine = new StupaBroadcast({ nodeId: 'node-legacy' });
+    unsignedEngine.addPeer('x');
+    unsignedEngine.broadcast({ p: 'legacy' });
+    let legacyMsg; const seen = new Set(); let serialized = null;
+    let m;
+    while ((m = unsignedEngine.outboundQueue.dequeue())) {
+      if (!seen.has(m.id)) { seen.add(m.id); serialized = m.serialize(); }
+    }
+    // legacy engine has no signReceipt — receipts generate unsigned
+    const res = unsignedEngine.receive(serialized);
+    // first receive is the origin's own dedup — craft a genuinely foreign one instead
+    const foreignNet = makeCryptoNet();
+    const receipt = foreignNet.stupa.receive(craftForeignSignal({ p: 'u' })).receipt;
+    delete receipt.signature;
+    delete receipt.publicKey;
+    expect(foreignNet._verifyReceiptEndToEnd(receipt)).toBe(RECEIPT_VERDICT.UNSIGNED);
+  });
+
+  test('structural junk: hash mismatch is MALFORMED before any crypto runs', () => {
+    const net = makeCryptoNet();
+    const receipt = receiveAndCapture(net, craftForeignSignal({ p: 'struct' }));
+    const junk = { ...receipt, hopCount: receipt.hopCount + 7 }; // fields no longer match hash
+    expect(net._verifyReceiptEndToEnd(junk)).toBe(RECEIPT_VERDICT.MALFORMED);
+  });
+
+  test('verdict never rides the wire — serialize excludes verification', () => {
+    const net = makeCryptoNet();
+    const receipt = receiveAndCapture(net, craftForeignSignal({ p: 'nowire' }));
+    const inst = DeliveryReceipt.deserialize({ ...receipt, verification: 'verified' });
+    expect(inst.verification).toBe('verified');           // local plumbing preserved
+    expect(inst.serialize().verification).toBeUndefined(); // but never serialized
+  });
+
+  test('collector surfaces verified vs unsigned inventory', () => {
+    const net = makeCryptoNet();
+    addFakePeer(net, 'peer-c');
+    net.stupa.addPeer('peer-c');
+    let finalResult = null;
+    net.stupa.broadcast({ p: 'count' }, {
+      confirmDelivery: true,
+      expectedReceipts: 1,
+      onDeliveryConfirm: (r) => { finalResult = r; },
+    });
+    // fabricate the verified receipt as if it returned over the wire
+    const honest = receiveAndCapture(net, craftForeignSignal({ p: 'count-helper' }));
+    const collected = { ...honest, messageId: net.stupa.receipts.pending.keys().next().value };
+    // rebind hash to the collected messageId
+    const rebound = new DeliveryReceipt({
+      messageId: collected.messageId,
+      receiverNodeId: honest.receiverNodeId,
+      receivedAt: honest.receivedAt,
+      hopCount: honest.hopCount,
+    });
+    collected.hash = rebound.hash;
+    collected.signature = signMessage(receiptClaim(rebound), receiverKeys.secretKey);
+    net._handleStupaReceipt({ receipt: collected }, 'peer-c');
+    expect(finalResult).toBeTruthy();
+    expect(finalResult.verifiedCount).toBe(1);
+    expect(finalResult.unsignedCount).toBe(0);
+  });
+});
+
+describe('stupa_receipt derived cap', () => {
+  test('cap derives from suite constants — ml_dsa65 shape', () => {
+    // ml_dsa65: sig 3309, pub 1952 — hex worst-case encoding
+    const expected = 1024 + 512 + (2 * 3309 + 2 * 1952) + (2 * 2 * 3309 + 2 * 1952);
+    expect(STUPA_RECEIPT_CAP).toBe(expected);
+    expect(SIZE_LIMITS.maxPayloadSizes.stupa_receipt).toBe(STUPA_RECEIPT_CAP);
+  });
+
+  test('cap admits a worst-case signed receipt in a signed envelope', () => {
+    // construct the worst honest shape: signed receipt (hex material)
+    // inside the ratchet envelope constants — must fit with slack
+    const sigHex = 2 * 3309, pubHex = 2 * 1952;
+    const receiptBytes = 512 + sigHex + pubHex;           // payload worst
+    const envelopeBytes = 2 * sigHex + pubHex + 512;      // hop envelope worst
+    expect(receiptBytes + envelopeBytes).toBeLessThanOrEqual(STUPA_RECEIPT_CAP);
   });
 });

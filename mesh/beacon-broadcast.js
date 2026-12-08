@@ -290,6 +290,35 @@ class StupaMessage {
 }
 
 /**
+ * Canonical receipt claim — the exact string an end-to-end receipt
+ * signature binds. The hash already commits to messageId, receiverNodeId,
+ * receivedAt and hopCount; the domain prefix prevents cross-protocol
+ * replay (a receipt signature must never validate as anything else).
+ * Exported because signer and verifier MUST canonicalize identically —
+ * a shared function is the only honest structure (2026-12-08).
+ *
+ * @param {object} receipt — serialized DeliveryReceipt (or the class)
+ * @returns {string} canonical claim text
+ */
+export function receiptClaim(receipt) {
+  return `stupa:receipt:${receipt.hash}`;
+}
+
+/**
+ * End-to-end verification verdicts — the claim-ledger vocabulary,
+ * deliberately reused: unsigned is transition reality (mixed fleet),
+ * malformed is structural damage, forged is cryptographic failure,
+ * verified is full proof. Verdicts are attached as receipt.verification
+ * by the verifying layer before the collector sees them.
+ */
+export const RECEIPT_VERDICT = Object.freeze({
+  UNSIGNED: 'unsigned',
+  MALFORMED: 'malformed',
+  FORGED: 'forged',
+  VERIFIED: 'verified',
+});
+
+/**
  * Delivery receipt proving message was received
  */
 class DeliveryReceipt {
@@ -299,6 +328,11 @@ class DeliveryReceipt {
     this.receivedAt = options.receivedAt || aguwa.now();
     this.hopCount = options.hopCount || 0;
     this.signature = options.signature || null;
+    this.publicKey = options.publicKey || null;
+    // End-to-end verification verdict — observer-local metadata. It is
+    // NEVER serialized onto the wire: every hop derives its own verdict
+    // cryptographically, so a relay cannot stamp confidence it did not earn.
+    this.verification = options.verification || null;
     this.hash = this._computeHash();
   }
 
@@ -320,6 +354,7 @@ class DeliveryReceipt {
       receivedAt: this.receivedAt,
       hopCount: this.hopCount,
       signature: this.signature,
+      publicKey: this.publicKey,
       hash: this.hash,
     };
   }
@@ -331,6 +366,8 @@ class DeliveryReceipt {
       receivedAt: obj.receivedAt,
       hopCount: obj.hopCount,
       signature: obj.signature,
+      publicKey: obj.publicKey,
+      verification: obj.verification || null,
     });
 
     if (receipt.hash !== obj.hash) {
@@ -461,10 +498,17 @@ class ReceiptCollector {
 
     clearTimeout(pending.timeout);
 
+    // Verdict inventory rides the result: verifiedCount is the proof-grade
+    // number, unsignedCount the transition reality, and the ratio is the
+    // fleet's migration state made visible. Forged receipts never reach
+    // the collector — the verifying layer drops them before processReceipt.
+    const verifiedCount = pending.receipts.filter(r => r.verification === 'verified').length;
     const result = {
       messageId,
       receipts: pending.receipts,
       receivedCount: pending.receipts.length,
+      verifiedCount,
+      unsignedCount: pending.receipts.length - verifiedCount,
       expectedCount: pending.expectedCount,
       success: pending.receipts.length >= pending.expectedCount,
       duration: aguwa.now() - pending.startedAt,
@@ -581,6 +625,10 @@ class StupaBroadcast {
     this.onBroadcast = options.onBroadcast || (() => { });
     this.onReceive = options.onReceive || (() => { });
     this.onReceipt = options.onReceipt || (() => { });
+    // End-to-end receipt signing — injected by the mesh layer, which owns
+    // the identity keys. The engine stays transport- and crypto-agnostic;
+    // absent the callback receipts generate unsigned (transition legacy).
+    this.signReceipt = options.signReceipt || null;
   }
 
   /**
@@ -657,12 +705,25 @@ class StupaBroadcast {
       // Mark as seen
       this.dedup.markSeen(message);
 
-      // Generate receipt
+      // Generate receipt — signed end-to-end when the mesh layer injected
+      // the capability. The signature binds the canonical claim over the
+      // receipt hash; the embedded public key lets the origin both verify
+      // the signature AND recompute the nodeId binding (receiver proof,
+      // not relay assertion — 2026-12-08).
       const receipt = new DeliveryReceipt({
         messageId: message.id,
         receiverNodeId: this.nodeId,
         hopCount: message.hopPath.length,
       });
+      if (this.signReceipt) {
+        try {
+          const signed = this.signReceipt(receiptClaim(receipt));
+          if (signed?.signature && signed?.publicKey) {
+            receipt.signature = signed.signature;
+            receipt.publicKey = signed.publicKey;
+          }
+        } catch { /* signing failure must never break message reception */ }
+      }
       this.stats.receiptsGenerated++;
 
       // Notify application

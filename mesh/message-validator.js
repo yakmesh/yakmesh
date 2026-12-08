@@ -22,6 +22,32 @@
  * @module mesh/message-validator.js
  */
 
+import { getSignatureAlgorithm } from '../security/crypto-config.js';
+
+// stupa_receipt — DERIVED from the active cipher suite, never a chosen number
+// (2026-12-08). The receipt's wire size IS crypto material, and the suite is
+// configurable (ml_dsa65 ↔ ml_dsa87 in crypto-config): a static cap is how the
+// ECDSA-era 8KB bucket silently became wrong and killed every delivery
+// confirmation in the v3.5.30 syncplay round. The terms:
+//   base+framing — payload fields (ids, timestamps, hopCount, hash) plus the
+//                  outer message envelope JSON framing ≈ 1.5KB
+//   e2e material — the receiver's end-to-end signature + embedded public key
+//                  (delivery proof, 2026-12-08): hex(SIG) + hex(PUB)
+//   hop envelope — TRIBHUJ ratchet signature + rotating pubkey + key-cert
+//                  signature (sendTo/_attachTribhujCert doctrine):
+//                  2×hex(SIG) + hex(PUB)
+// Hex worst-case encoding is deliberate — wire encoding prefers base64 but
+// decoders tolerate hex, and caps govern the worst admissible shape, not the
+// typical one. ml_dsa65 evaluates to ~35KB; ml_dsa87 to ~49KB — the cap
+// follows the security level automatically.
+const _suite = getSignatureAlgorithm();
+const _hex = (n) => n * 2; // hex worst-case wire encoding
+const _SIG = _suite.lengths.signature;
+const _PUB = _suite.lengths.publicKey;
+const _e2eMaterial = _hex(_SIG) + _hex(_PUB);        // receiver sig + embedded pubkey
+const _hopEnvelope = 2 * _hex(_SIG) + _hex(_PUB);    // ratchet sig + key-cert sig + rotating pubkey
+export const STUPA_RECEIPT_CAP = 1024 + 512 + _e2eMaterial + _hopEnvelope;
+
 export const SIZE_LIMITS = {
   maxMessageSize: 1024 * 1024,
   // Gossip carries stacked PQ material (heartbeat sig + rumor sig + TRIBHUJ
@@ -35,14 +61,8 @@ export const SIZE_LIMITS = {
   // the designed data-class allowance is unreachable through the encrypted
   // channel (2026-12-03 round-7: 451KB upgrade slices — correctly sized at
   // 8/3× + ~20KB PQ per update-transfer.js — rejected wholesale).
-  // stupa_receipt 32KB (2026-12-07): the receipt payload itself is small
-  // (~0.5KB — messageId, node ids, hopCount, hash), but receipts keep
-  // ratchet/identity hop-signing (they are not rumor/annex/TME exemptions),
-  // which adds ~10.5KB of ML-DSA-65 hex signature + cert machinery per
-  // network.js sendTo doctrine; field-measured 13.1KB on the wire in the
-  // v3.5.30 syncplay round. The ECDSA-era 8KB bucket rejected every real
-  // receipt — delivery confirmations returned 0/1 both directions.
-  maxPayloadSizes: { gossip: 256 * 1024, handshake: 8 * 1024, listing: 128 * 1024, data: 512 * 1024, tme_slice: 512 * 1024, replicate: 512 * 1024, annex: 576 * 1024, stupa: 64 * 1024, stupa_receipt: 32 * 1024 },
+  // stupa_receipt: derived from the active cipher suite — see STUPA_RECEIPT_CAP above.
+  maxPayloadSizes: { gossip: 256 * 1024, handshake: 8 * 1024, listing: 128 * 1024, data: 512 * 1024, tme_slice: 512 * 1024, replicate: 512 * 1024, annex: 576 * 1024, stupa: 64 * 1024, stupa_receipt: STUPA_RECEIPT_CAP },
   maxDepth: 10,
   maxArrayLength: 1000,
   maxStringLength: 100000,

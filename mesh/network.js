@@ -67,7 +67,7 @@ import MessageValidator, { SafeJsonParser, SIZE_LIMITS } from './message-validat
 
 // STUPA — priority broadcast beacon (the engine is transport-agnostic;
 // the mesh IS its transport)
-import { StupaBroadcast, STUPA_CONFIG } from './beacon-broadcast.js';
+import { StupaBroadcast, STUPA_CONFIG, DeliveryReceipt, receiptClaim, RECEIPT_VERDICT } from './beacon-broadcast.js';
 
 // Hardware capabilities for HELLO/WELCOME peer exchange
 import { getCapabilities } from '../utils/accel.js';
@@ -259,6 +259,14 @@ export class MandalaNetwork {
       onBroadcast: () => this._stupaDrain(),
       onReceive: ({ message, receipt }) => this._stupaReceived(message, receipt),
       onReceipt: ({ receipt }) => this.emit('stupa-receipt', receipt),
+      // End-to-end receipt signing with the IDENTITY key — never the ratchet:
+      // verification recomputes the receiver's nodeId from the embedded
+      // public key, and that binding only holds for the persistent identity
+      // (same proof-of-possession chain as the HELLO binding below).
+      signReceipt: (claim) => ({
+        signature: signatureToWire(this.identity.sign(claim)),
+        publicKey: this.identity.identity.publicKey,
+      }),
     });
     // Reverse-path memory: messageId → the peer the signal ARRIVED from.
     // Receipts travel back along the flood tree — each hop strictly
@@ -2181,12 +2189,65 @@ export class MandalaNetwork {
   _handleStupaReceipt(msg, senderNodeId) {
     if (!this.stupa) return;
     const data = msg?.receipt || msg;
+    // End-to-end verification at every hop: forged receipts die at the first
+    // verifying node — they never consume flood bandwidth downstream and
+    // never reach the origin's collector. Unsigned is transition reality
+    // (mixed fleet), not an attack: it forwards and collects with the
+    // verdict visible. The verdict is local metadata only — it never rides
+    // the forwarded copy, so confidence can never be stamped by a relay.
+    const verdict = this._verifyReceiptEndToEnd(data);
+    if (verdict === RECEIPT_VERDICT.FORGED || verdict === RECEIPT_VERDICT.MALFORMED) {
+      log.warn('STUPA receipt dropped — end-to-end verification failed', {
+        verdict,
+        messageId: data?.messageId?.slice(0, 12),
+        claimedReceiver: peerTag(data?.receiverNodeId),
+        from: peerTag(senderNodeId),
+      });
+      return;
+    }
+    data.verification = verdict;
     const result = this.stupa.processReceipt(data);
     if (!result.accepted) {
       const returnTo = this._stupaArrival.get(data?.messageId);
       if (returnTo && returnTo !== senderNodeId) {
-        this.sendTo(returnTo, { type: MessageTypes.STUPA_RECEIPT, receipt: data });
+        const forwardCopy = { ...data };
+        delete forwardCopy.verification;
+        this.sendTo(returnTo, { type: MessageTypes.STUPA_RECEIPT, receipt: forwardCopy });
       }
+    }
+  }
+
+  /**
+   * End-to-end receipt verification — two-chain proof:
+   *   1. signature validity over the canonical claim (receipt hash binds
+   *      messageId, receiverNodeId, receivedAt, hopCount)
+   *   2. identity binding — the embedded public key must recompute to the
+   *      claimed receiverNodeId, or a forger signs victim claims under
+   *      their own key (the HELLO binding attack class, same defense).
+   * Returns the RECEIPT_VERDICT vocabulary — never throws.
+   */
+  _verifyReceiptEndToEnd(data) {
+    try {
+      if (!data || typeof data !== 'object') return RECEIPT_VERDICT.MALFORMED;
+      // Structural binding first: the hash must commit to the fields it
+      // claims — deserialize throws on mismatch. Without this the signature
+      // proves commitment to a hash, not to THESE fields, and structural
+      // junk forwards as 'not ours' through every hop (the accepted:false
+      // conflation). Malformed dies here, not downstream.
+      try { DeliveryReceipt.deserialize(data); } catch { return RECEIPT_VERDICT.MALFORMED; }
+      if (!data.signature || !data.publicKey) return RECEIPT_VERDICT.UNSIGNED;
+      if (typeof data.signature !== 'string' || typeof data.publicKey !== 'string' ||
+          typeof data.receiverNodeId !== 'string' || typeof data.hash !== 'string') {
+        return RECEIPT_VERDICT.MALFORMED;
+      }
+      if (!this.identity.verify(receiptClaim(data), data.signature, data.publicKey)) {
+        return RECEIPT_VERDICT.FORGED;
+      }
+      const derived = generateNodeId(hexToBytes(data.publicKey));
+      if (derived !== data.receiverNodeId) return RECEIPT_VERDICT.FORGED;
+      return RECEIPT_VERDICT.VERIFIED;
+    } catch {
+      return RECEIPT_VERDICT.MALFORMED;
     }
   }
 
