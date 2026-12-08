@@ -35,10 +35,13 @@ export const SIZE_LIMITS = {
   // the designed data-class allowance is unreachable through the encrypted
   // channel (2026-12-03 round-7: 451KB upgrade slices — correctly sized at
   // 8/3× + ~20KB PQ per update-transfer.js — rejected wholesale).
-  // stupa_receipt 32KB (2026-12-07): receipts carry ML-DSA-65 proof material —
-  // sig ~3.3KB raw (~4.4KB base64) plus witness/cert metadata; field-measured
-  // 13.1KB in the v3.5.30 syncplay round. The ECDSA-era 8KB bucket rejected
-  // every real receipt — delivery confirmations returned 0/1 both directions.
+  // stupa_receipt 32KB (2026-12-07): the receipt payload itself is small
+  // (~0.5KB — messageId, node ids, hopCount, hash), but receipts keep
+  // ratchet/identity hop-signing (they are not rumor/annex/TME exemptions),
+  // which adds ~10.5KB of ML-DSA-65 hex signature + cert machinery per
+  // network.js sendTo doctrine; field-measured 13.1KB on the wire in the
+  // v3.5.30 syncplay round. The ECDSA-era 8KB bucket rejected every real
+  // receipt — delivery confirmations returned 0/1 both directions.
   maxPayloadSizes: { gossip: 256 * 1024, handshake: 8 * 1024, listing: 128 * 1024, data: 512 * 1024, tme_slice: 512 * 1024, replicate: 512 * 1024, annex: 576 * 1024, stupa: 64 * 1024, stupa_receipt: 32 * 1024 },
   maxDepth: 10,
   maxArrayLength: 1000,
