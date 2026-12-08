@@ -26,6 +26,7 @@
  * zlib.inflateRawSync) — no third-party zip dependency.
  */
 
+import '../utils/node-version-check.js'; // FIRST: fail loud on Node < 20.19 before deps evaluate
 import { spawn, execSync } from 'node:child_process';
 import { zipEntries, applyUpgradePackage, restoreRollback, syncDepsAfterUpgrade } from '../utils/in-place-upgrade.js';
 import { notifyUpgradeApplied, notifyUpgradeRollback, notifyDependentRestart } from '../mesh/yakos-notes.js';
@@ -197,7 +198,7 @@ function applyPendingUpdate() {
   }
 
   writeGenerationMarker('upgrade', sha);
-  const { overlaid, written, quarantined, rollbackDir } = applyUpgradePackage(
+  const { overlaid, written, quarantined, rollbackDir, vendoredDeps } = applyUpgradePackage(
     zipEntries(pkg),
     { root: ROOT, dataDir: DATA, log: (m) => console.log(`[yakmesh-run] ${m}`) });
   console.log(`[yakmesh-run] update applied: ${overlaid} files${quarantined ? `, ${quarantined} leftover(s) quarantined` : ''}, sha3 ${sha.slice(0, 16)}…, rollback → ${rollbackDir ? relative(ROOT, rollbackDir) : 'none'}`);
@@ -210,7 +211,7 @@ function applyPendingUpdate() {
   restartDependents('upgrade');
   // package.json riding the overlay without a deps sync leaves the node
   // crashing on missing imports (v3.5.16 field report: @noble/ciphers).
-  syncDepsAfterUpgrade(written, ROOT, (m) => console.log(`[yakmesh-run] ${m}`));
+  syncDepsAfterUpgrade(written, ROOT, (m) => console.log(`[yakmesh-run] ${m}`), vendoredDeps);
   return { rollbackDir };
 }
 
@@ -649,6 +650,22 @@ if (existsSync(MARKER) && existsSync(PKG)) {
 for (;;) {
   const startedAt = Date.now();
   const code = await run();
+
+  // Grace survived — the child outlived BOOT_GRACE_MS, so the rollback can
+  // never fire again. Delete it here, at the first measured proof of health:
+  // rollback file copies are small, but the vendored node_modules.rollback
+  // tree is ~110MB per upgrade and accumulates without bound otherwise.
+  if (lastRollback && Date.now() - swapAt >= BOOT_GRACE_MS) {
+    try { rmSync(lastRollback, { recursive: true, force: true }); } catch { }
+    try {
+      for (const e of readdirSync(DATA)) {
+        if (e.startsWith('node_modules.rollback-') || e.startsWith('node_modules.vendored-')) {
+          rmSync(join(DATA, e), { recursive: true, force: true });
+        }
+      }
+    } catch { }
+    lastRollback = null;
+  }
 
   // A child that dies inside the post-swap grace window means the new
   // code is broken — restore the rollback BEFORE the no-marker exit

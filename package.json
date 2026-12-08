@@ -140,12 +140,12 @@
     "express": "^4.18.2",
     "express-rate-limit": "^8.2.1",
     "koffi": "^2.15.2",
-    "onnxruntime-node": "^1.29.0",
     "sql.js": "^1.10.0",
     "ws": "^8.16.0"
   },
   "optionalDependencies": {
-    "net-snmp": "^3.26.1"
+    "net-snmp": "^3.26.1",
+    "onnxruntime-node": "^1.29.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
@@ -153,7 +153,7 @@
     "vitest": "^4.1.12"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.19.0"
   },
   "keywords": [
     "p2p",

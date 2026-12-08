@@ -16,7 +16,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, readFileS
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { zipStore, zipEntries, applyUpgradePackage, restoreRollback, walk } from '../utils/in-place-upgrade.js';
+import { zipStore, zipEntries, applyUpgradePackage, restoreRollback, walk, syncDepsAfterUpgrade } from '../utils/in-place-upgrade.js';
 
 const base = dirname(fileURLToPath(import.meta.url));
 let pass = 0, fail = 0;
@@ -145,6 +145,89 @@ console.log('\n[5] runtime artifacts survive quarantine — the tree-generation.
   check('ecosystem.config.json survives overlay', existsSync(join(rroot, 'ecosystem.config.json')));
   check('v2 applied alongside', readFileSync(join(rroot, 'server-a.js'), 'utf8').includes('v2'));
   rmSync(R, { recursive: true, force: true });
+}
+
+
+console.log('\n[6] vendored deps — unit swap, offline sync-skip, rollback reversal');
+{
+  const V = mkdtempSync(join(tmpdir(), 'act-vendored-'));
+  const vroot = join(V, 'install');
+  const vdata = join(vroot, 'data');
+  mkdirSync(vdata, { recursive: true });
+  writeFileSync(join(vroot, 'server-a.js'), '// v1\n');
+  writeFileSync(join(vroot, 'package.json'), '{"name":"v1"}');
+  writeFileSync(join(vdata, 'manifest.json'), JSON.stringify({ files: ['server-a.js', 'package.json'] }));
+  // Pre-upgrade dependency tree — must survive as the rollback tree
+  mkdirSync(join(vroot, 'node_modules', 'ws'), { recursive: true });
+  writeFileSync(join(vroot, 'node_modules', 'ws', 'index.js'), '// ws v8.0.0 OLD\n');
+  mkdirSync(join(vroot, 'node_modules', 'stale-dep'), { recursive: true });
+  writeFileSync(join(vroot, 'node_modules', 'stale-dep', 'index.js'), '// removed in v2\n');
+
+  const zip = zipStore([
+    { name: 'server-a.js', data: Buffer.from('// v2\n') },
+    { name: 'package.json', data: Buffer.from('{"name":"v2","dependencies":{"ws":"8.18.0"}}') },
+    { name: 'node_modules/ws/index.js', data: Buffer.from('// ws 8.18.0 VENDORED\n') },
+    { name: 'node_modules/ws/package.json', data: Buffer.from('{"name":"ws","version":"8.18.0"}') },
+    { name: 'node_modules/@noble/hashes/index.js', data: Buffer.from('// noble vendored\n') },
+    { name: 'data/manifest.json', data: Buffer.from(JSON.stringify({ files: ['server-a.js', 'package.json'] })) },
+  ]);
+  const res = applyUpgradePackage(zipEntries(zip), { root: vroot, dataDir: vdata, log: () => {} });
+
+  check('vendored deps counted', res.vendoredDeps === 3);
+  check('vendored ws in place', readFileSync(join(vroot, 'node_modules', 'ws', 'index.js'), 'utf8').includes('VENDORED'));
+  check('vendored noble in place', existsSync(join(vroot, 'node_modules', '@noble', 'hashes', 'index.js')));
+  check('stale-dep gone with old tree (unit swap, not merge)', !existsSync(join(vroot, 'node_modules', 'stale-dep')));
+  // Rollback trees live under data/ — scan-excluded, so a mid-grace reboot
+  // can never hash dep files into the network fingerprint.
+  const rbTrees = readdirSync(vdata).filter(e => e.startsWith('node_modules.rollback-'));
+  check('old tree preserved as data/node_modules.rollback-*', rbTrees.length === 1);
+  check('rollback tree holds old ws', rbTrees.length === 1 &&
+    readFileSync(join(vdata, rbTrees[0], 'ws', 'index.js'), 'utf8').includes('OLD'));
+  check('rollback tree never at install root (scan-poison guard)',
+    !readdirSync(vroot).some(e => e.startsWith('node_modules.rollback-')));
+  check('no vendored staging residue', !readdirSync(vdata).some(e => e.startsWith('node_modules.vendored-')));
+  check('vendored-deps.json recorded', existsSync(join(res.rollbackDir, 'vendored-deps.json')));
+
+  // Offline sync-skip: vendored deps mean npm must not run at all
+  check('syncDeps skipped when vendored (offline-safe)',
+    syncDepsAfterUpgrade(['package.json'], vroot, () => {}, res.vendoredDeps) === true);
+
+  // Rollback reversal: vendored tree reverses by rename, old tree returns
+  restoreRollback(res.rollbackDir, vroot, () => {});
+  check('rollback restores old ws', readFileSync(join(vroot, 'node_modules', 'ws', 'index.js'), 'utf8').includes('OLD'));
+  check('rollback restores stale-dep', existsSync(join(vroot, 'node_modules', 'stale-dep', 'index.js')));
+  check('no node_modules.rollback residue after reversal',
+    !readdirSync(vdata).some(e => e.startsWith('node_modules.rollback-')));
+  check('no failed-aside residue', !readdirSync(vroot).some(e => e.startsWith('node_modules.failed-')));
+  rmSync(V, { recursive: true, force: true });
+}
+
+console.log('\n[7] vendored deps onto a dep-less install — rollback removes the tree');
+{
+  // Fresh installs and old-version upgrades may have NO prior node_modules.
+  // The rollback contract there is removal, not restoration — rollbackTree
+  // is null and the vendored tree must leave with the failed upgrade.
+  const N = mkdtempSync(join(tmpdir(), 'act-vfresh-'));
+  const nroot = join(N, 'install');
+  const ndata = join(nroot, 'data');
+  mkdirSync(ndata, { recursive: true });
+  writeFileSync(join(nroot, 'server-a.js'), '// v1\n');
+  writeFileSync(join(ndata, 'manifest.json'), JSON.stringify({ files: ['server-a.js'] }));
+
+  const zip = zipStore([
+    { name: 'server-a.js', data: Buffer.from('// v2\n') },
+    { name: 'node_modules/ws/index.js', data: Buffer.from('// vendored\n') },
+    { name: 'data/manifest.json', data: Buffer.from(JSON.stringify({ files: ['server-a.js'] })) },
+  ]);
+  const res = applyUpgradePackage(zipEntries(zip), { root: nroot, dataDir: ndata, log: () => {} });
+  check('vendored onto dep-less install', res.vendoredDeps === 1);
+  check('no rollback tree when none existed',
+    JSON.parse(readFileSync(join(res.rollbackDir, 'vendored-deps.json'), 'utf8')).rollbackTree === null);
+
+  restoreRollback(res.rollbackDir, nroot, () => {});
+  check('rollback removes vendored tree entirely', !existsSync(join(nroot, 'node_modules')));
+  check('server-a.js rolled back to v1', readFileSync(join(nroot, 'server-a.js'), 'utf8').includes('v1'));
+  rmSync(N, { recursive: true, force: true });
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

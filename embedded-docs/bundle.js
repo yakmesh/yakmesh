@@ -6,7 +6,7 @@
  * Regenerate with: npm run build:docs
  * Source: website/docs/
  * 
- * @generated 2026-12-07T00:09:53.409Z
+ * @generated 2026-12-08T01:24:58.890Z
  * @module embedded-docs/bundle
  */
 
@@ -14,7 +14,7 @@
  * Master hash of the entire documentation bundle.
  * Computed as: SHA3-256(sorted individual file hashes joined)
  */
-export const BUNDLE_HASH = 'd9fca49d2d830c8398c2542da0afd3ad7c9dde2c813f60e2ee94e9a328787505';
+export const BUNDLE_HASH = 'f60b62a8dc9a1cf028e886097d2401327eb4f06380ebfa808e1b39a402fb5a8c';
 
 /**
  * Version of the documentation bundle.
@@ -25,7 +25,7 @@ export const BUNDLE_VERSION = '3.5.30';
 /**
  * Build timestamp (ISO 8601)
  */
-export const BUNDLE_BUILT_AT = '2026-12-07T00:09:53.409Z';
+export const BUNDLE_BUILT_AT = '2026-12-08T01:24:58.890Z';
 
 /**
  * Index of all files in the documentation bundle.
@@ -439,8 +439,8 @@ export const FILE_INDEX = {
     "contentType": "text/html; charset=utf-8"
   },
   "getting-started.html": {
-    "hash": "395b02c12870dd442bd35e58a31c6cc0404a46325e0491162ebb3921d488e1df",
-    "size": 44518,
+    "hash": "f46d1c97684b554e46b62d3b65aa417291be44f06e0fb2eb05877480556c8656",
+    "size": 44994,
     "contentType": "text/html; charset=utf-8"
   },
   "gumba-tutorial.html": {

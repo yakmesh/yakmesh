@@ -251,15 +251,42 @@ function quarantineLeftovers(root, dataDir, rollbackDir, log, writtenSet) {
  *            rollbackDir:string|null, hash:string|null}}
  */
 export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) {
-  const rollbackDir = join(dataDir, `rollback-${Date.now()}`);
+  const ts = Date.now();
+  const rollbackDir = join(dataDir, `rollback-${ts}`);
   const added = [];
   const written = [];
   let overlaid = 0;
   let sha = null;
 
+  // Vendored production deps (2026-12-07): packages now carry node_modules
+  // so installs and upgrades complete OFFLINE — the npm-install dep sync
+  // ETIMEDOUT'd in offline field testing. They must NOT ride the per-file
+  // overlay (thousands of small writes + hundreds of MB of rollback copies).
+  // Instead they extract to a staging dir in this same pass and swap as a
+  // UNIT afterward — rename-based, zero-copy rollback.
+  // Both live under dataDir, never at root: data/ is scan-excluded by the
+  // canonical oracle rules, so a power-cut mid-swap or a reboot inside the
+  // grace window can never leave dep .js files where the boot scan would
+  // hash them into the network fingerprint (the quarantine-eats-rollback
+  // failure class, caught by act-upgrade-regression [6]).
+  const vendoredStaging = join(dataDir, `node_modules.vendored-${ts}`);
+  const vendoredRollback = join(dataDir, `node_modules.rollback-${ts}`);
+  let vendored = 0;
+
   for (const { name, data, mode } of entries) {
     const rel = name.replace(/\\/g, '/');
     const top = rel.split('/')[0];
+    if (top === 'node_modules' && !rel.endsWith('/')) {
+      const inner = rel.slice('node_modules/'.length);
+      if (!inner) continue;
+      const dest = join(vendoredStaging, inner);
+      if (!dest.startsWith(vendoredStaging)) continue; // zip-slip guard
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, data);
+      if (mode != null && (mode & 0o111)) { try { chmodSync(dest, 0o755); } catch { } }
+      vendored++;
+      continue;
+    }
     // data/manifest.json is build metadata, not runtime state — it must ride
     // the update or the node boots into a perpetual "upgrade detected" state.
     const isManifest = rel === 'data/manifest.json';
@@ -302,12 +329,45 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
     writeFileSync(join(rollbackDir, 'added-files.json'), JSON.stringify(added));
   }
 
+  // Vendored-deps unit swap — rename-based, pre-spawn, no node process
+  // holds the tree. Failure at any step reverses what happened and falls
+  // back to the npm dep-sync path: degraded, never bricked.
+  let vendoredApplied = false;
+  if (vendored > 0) {
+    const nmDir = join(root, 'node_modules');
+    try {
+      const hadOld = existsSync(nmDir);
+      if (hadOld) renameSync(nmDir, vendoredRollback);
+      try {
+        renameSync(vendoredStaging, nmDir);
+      } catch (err) {
+        if (hadOld) { try { renameSync(vendoredRollback, nmDir); } catch { } }
+        throw err;
+      }
+      vendoredApplied = true;
+      // Record for restoreRollback: the pre-upgrade tree rides a rename,
+      // not data/rollback copies — hundreds of MB stay zero-copy. The
+      // rollback dir is mkdir'd explicitly: it only exists lazily once a
+      // file copy lands in it, and a pure-additive upgrade still needs
+      // this record (same gap class as added-files.json, not inherited).
+      mkdirSync(rollbackDir, { recursive: true });
+      writeFileSync(join(rollbackDir, 'vendored-deps.json'), JSON.stringify({
+        rollbackTree: hadOld ? vendoredRollback : null,
+      }));
+      log(`vendored dependencies applied as unit (${vendored} files) — offline-capable`);
+    } catch (err) {
+      try { rmSync(vendoredStaging, { recursive: true, force: true }); } catch { }
+      log(`WARNING: vendored-deps swap failed (${err.message}) — falling back to npm dep sync`);
+    }
+  }
+
   const quarantined = quarantineLeftovers(root, dataDir, rollbackDir, log, new Set(written));
   return {
     overlaid,
     added,
     written,
     quarantined,
+    vendoredDeps: vendoredApplied ? vendored : 0,
     rollbackDir: existsSync(rollbackDir) ? rollbackDir : null,
     hash: sha,
   };
@@ -329,7 +389,15 @@ export function applyUpgradePackage(entries, { root, dataDir, log = () => {} }) 
  *
  * @returns {boolean} true when deps are in sync (or nothing changed)
  */
-export function syncDepsAfterUpgrade(written, root, log = () => {}) {
+export function syncDepsAfterUpgrade(written, root, log = () => {}, vendoredDeps = 0) {
+  // Vendored node_modules arrived with the package and was applied as a
+  // unit — the tree is in sync by construction (npm ci at build time).
+  // npm must NOT run: offline nodes have no registry, and the attempt
+  // itself is the ETIMEDOUT failure class this machinery exists to end.
+  if (vendoredDeps > 0) {
+    log('vendored deps in sync by construction — npm sync skipped (offline-safe)');
+    return true;
+  }
   if (!written?.some(r => r === 'package.json' || r === 'package-lock.json')) return true;
   const hasLock = existsSync(join(root, 'package-lock.json'));
   const args = ['install', '--no-audit', '--no-fund'];
@@ -363,6 +431,28 @@ function pruneEmptyDirsUp(dir, root) {
 
 export function restoreRollback(rollbackDir, root, log = console.error) {
   if (!rollbackDir || !existsSync(rollbackDir)) return;
+  // Vendored-deps reversal FIRST — the tree swap is rename-based, so the
+  // reversal is renames too: current aside, rollback tree back into place,
+  // aside removed. Best-effort at every step; a partial reversal still
+  // leaves the old tree recoverable on disk, never deleted silently.
+  const vList = join(rollbackDir, 'vendored-deps.json');
+  if (existsSync(vList)) {
+    try {
+      const { rollbackTree } = JSON.parse(readFileSync(vList, 'utf8'));
+      const nmDir = join(root, 'node_modules');
+      const aside = join(root, `node_modules.failed-${Date.now()}`);
+      if (existsSync(nmDir)) renameSync(nmDir, aside);
+      if (rollbackTree && existsSync(rollbackTree)) {
+        renameSync(rollbackTree, nmDir);
+        log('vendored deps rolled back to pre-upgrade tree');
+      }
+      if (existsSync(aside)) {
+        try { rmSync(aside, { recursive: true, force: true }); } catch { }
+      }
+    } catch (err) {
+      log(`WARNING: vendored-deps reversal failed (${err.message}) — inspect node_modules manually`);
+    }
+  }
   // Un-quarantine FIRST, delete added files SECOND: a file on both lists
   // (the stale-manifest failure class) must end up DELETED — reversing
   // this order restored such files into the old tree as permanent residue.
@@ -396,7 +486,7 @@ export function restoreRollback(rollbackDir, root, log = console.error) {
   for (const { abs, rel } of walk(rollbackDir)) {
     // Rollback metadata is bookkeeping, not payload — copying it into the
     // install root was itself one of the four post-rollback differences.
-    if (rel === 'added-files.json' || rel === 'quarantined-files.json') continue;
+    if (rel === 'added-files.json' || rel === 'quarantined-files.json' || rel === 'vendored-deps.json') continue;
     copyFileSync(abs, join(root, rel));
     restored++;
   }

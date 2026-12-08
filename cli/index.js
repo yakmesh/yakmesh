@@ -24,6 +24,7 @@
  * Command-line interface for managing Yakmesh nodes
  */
 
+import '../utils/node-version-check.js'; // FIRST: fail loud on Node < 20.19 before deps evaluate
 import { Command } from 'commander';
 import chalk from 'chalk';
 import { existsSync, mkdirSync, writeFileSync, readFileSync, cpSync, readdirSync, renameSync } from 'fs';
@@ -510,7 +511,7 @@ program
       return;
     }
 
-    const { overlaid, added, written, quarantined, rollbackDir } = applyUpgradePackage(entries, {
+    const { overlaid, added, written, quarantined, rollbackDir, vendoredDeps } = applyUpgradePackage(entries, {
       root: ROOT,
       dataDir: DATA,
       log: (m) => console.log(chalk.gray(`  ${m}`)),
@@ -520,7 +521,7 @@ program
     // New dependencies must actually exist on disk — overlaying
     // package.json without syncing node_modules boots into missing-import
     // crashes (v3.5.16 field report: @noble/ciphers).
-    const depsOk = syncDepsAfterUpgrade(written, ROOT, (m) => console.log(chalk.gray(`  ${m}`)));
+    const depsOk = syncDepsAfterUpgrade(written, ROOT, (m) => console.log(chalk.gray(`  ${m}`)), vendoredDeps);
 
     console.log(chalk.green(`\n✓ Applied: ${overlaid} files overlaid`));
     if (added.length) console.log(chalk.green(`✓ Added: ${added.length} new files`));

@@ -805,7 +805,7 @@
             <!-- Prerequisites -->
             <h2 class="text-2xl font-bold mb-4">Prerequisites</h2>
             <ul class="list-disc list-inside text-mountain-300 space-y-2 mb-8">
-                <li><strong>Node.js 20+</strong> (22 LTS recommended)</li>
+                <li><strong>Node.js 20.19+</strong> (22 LTS recommended — post-quantum cryptography requires 20.19 minimum)</li>
                 <li>npm package manager</li>
             </ul>
 
@@ -813,6 +813,11 @@
             <h2 class="text-2xl font-bold mb-4">Installation</h2>
             <p class="text-mountain-300 mb-4">Install YAKMESH from npm:</p>
             <pre class="language-bash mb-8"><code>npm install yakmesh</code></pre>
+            <p class="text-mountain-300 mb-8">
+                Release packages (the zip attached to each GitHub release) are <strong>self-contained</strong>:
+                production dependencies ship inside the archive, so offline and air-gapped deployments
+                install by extraction alone — no <code class="bg-mountain-800 px-2 py-1 rounded theme-accent">npm install</code> required.
+            </p>
 
             <!-- Initialize -->
             <h2 class="text-2xl font-bold mb-4">Initialize a Node</h2>

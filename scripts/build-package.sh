@@ -72,6 +72,20 @@ chmod 755 "$STAGE/vendor/pq-bridge"/* 2>/dev/null || true
 [ "$STAGED_BIN" = 1 ] && echo "   pq-bridge binaries staged: $(ls "$STAGE/vendor/pq-bridge" | tr '\n' ' ')" \
   || echo "warn: no pq-bridge binaries — package relies on external/service bridge" >&2
 
+# Vendor production dependencies — the package must install and upgrade
+# OFFLINE (2026-12-07 tester feedback: npm install ETIMEDOUT during
+# dependency synchronization in an offline environment). `npm ci` builds
+# the exact lockfile tree: reproducible, version-locked, and hash-safe —
+# node_modules is in the oracle's scan exclusions, so the network
+# fingerprint is unaffected (dep integrity rides hashed package-lock.json).
+# --omit=optional drops acceleration machinery (onnxruntime-node, 548MB):
+# the runtime degrades to CPU heuristics by design when it is absent.
+echo "== vendoring production dependencies (npm ci --omit=dev --omit=optional)"
+if ! (cd "$STAGE" && npm ci --omit=dev --omit=optional --no-audit --no-fund --loglevel=error); then
+  echo "FATAL: npm ci failed — cannot vendor deps (build machine needs network)" >&2
+  exit 1
+fi
+
 # Normalize modes — stale FileGuardian/codebase-lock 555s on the working tree
 # must not leak into deploy packages (they break later in-place updates).
 find "$STAGE" -type d -exec chmod 755 {} +
@@ -85,7 +99,7 @@ echo "== zipping (excludes are non-runtime/non-hashed dirs only)"
 cd "$STAGE"
 rm -f "$OUT"
 zip -qr "$OUT" . \
-  -x 'node_modules/*' '.git*' 'CONFIDENTIAL/*' 'deploy-packages/*' \
+  -x '.git*' 'CONFIDENTIAL/*' 'deploy-packages/*' \
      'docs/*' 'website/*' 'copilot-memories/*' 'data/*' 'downloads/*'
 # manifest.json is build metadata that must ride the package
 zip -q "$OUT" data/manifest.json
