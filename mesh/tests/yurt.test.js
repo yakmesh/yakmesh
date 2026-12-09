@@ -78,14 +78,17 @@ function createMockMesh() {
         handler(data);
       }
     },
-    send(peerId, message) {
+    // Production MeshNetwork interface: sendTo(nodeId, message), peers carry
+    // nodeId — the mock MUST mirror production truth or tests certify fantasy
+    // (2026-12-09: the mock's send()/peer.id hid the production mismatch).
+    sendTo(peerId, message) {
       sentMessages.push({ peerId, message });
     },
     getPeers() {
       return peers;
     },
     addPeer(id) {
-      peers.push({ id });
+      peers.push({ nodeId: id });
     },
     getSentMessages() {
       return sentMessages;

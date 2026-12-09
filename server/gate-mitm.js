@@ -152,6 +152,12 @@ export class GateMitm {
       // fingerprint the token was issued on.
       + 'google.com,googleapis.com,googleusercontent.com,'
       + 'gmail.com,youtube.com,'
+      // cloudflare challenge perimeter (hostinger hpanel login loop,
+      // 2026-12-08): analyzed fully — cf_clearance issued in the
+      // challenges.cloudflare.com iframe never validated at the site edge
+      // under split fingerprints. NOT skipped: the resolution is the uTLS
+      // leg (YAKGATE_UTLS_HOSTS) — MITM the whole perimeter so the wire is
+      // chrome-coherent end-to-end, the 2026-11-29 proven path.
       // media plane must share the page plane's fingerprint end-to-end:
       // the watch page rides the google-perimeter skip while a MITM'd
       // CDN stream presents a different TLS/h2 shape — exactly the

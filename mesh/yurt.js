@@ -869,7 +869,11 @@ export class YurtGossip extends EventEmitter {
   _setupHandlers() {
     if (!this.mesh) return;
     
-    this.mesh.on('message', (message) => {
+    // MeshNetwork dispatches typed handlers — messageHandlers.get(msg.type) —
+    // there is no generic 'message' event. Register each YURT type explicitly
+    // (2026-12-09: gossip never fired on production mesh — the layer was built
+    // against the test mock's interface; zero-peers masked it until first peer).
+    const handler = (message) => {
       if (!message.type?.startsWith('yurt:')) return;
       
       switch (message.type) {
@@ -889,7 +893,10 @@ export class YurtGossip extends EventEmitter {
           this._handleQueryResponse(message);
           break;
       }
-    });
+    };
+    for (const type of Object.values(YURT_CONFIG.messageTypes)) {
+      this.mesh.on(type, handler);
+    }
   }
   
   /**
@@ -960,7 +967,7 @@ export class YurtGossip extends EventEmitter {
     if (results.length === 0) return;
     
     // Send response directly to querier
-    this.mesh.send(message.from, {
+    this.mesh.sendTo(message.from, {
       type: YURT_CONFIG.messageTypes.QUERY_RESPONSE,
       queryId: message.queryId,
       entries: results.map(e => e.toJSON()),
@@ -995,7 +1002,7 @@ export class YurtGossip extends EventEmitter {
     
     for (const peer of peers) {
       // Check what we've already sent to this peer
-      const sent = this.sentTo.get(peer.id) || new Map();
+      const sent = this.sentTo.get(peer.nodeId) || new Map();
       
       // Filter to entries not recently sent
       const toSend = entries.filter(e => {
@@ -1006,7 +1013,7 @@ export class YurtGossip extends EventEmitter {
       if (toSend.length === 0) continue;
       
       // Send gossip
-      this.mesh.send(peer.id, {
+      this.mesh.sendTo(peer.nodeId, {
         type: YURT_CONFIG.messageTypes.GOSSIP,
         entries: toSend.map(e => e.toJSON()),
         from: this.identity.identity.nodeId,
@@ -1017,7 +1024,7 @@ export class YurtGossip extends EventEmitter {
       for (const entry of toSend) {
         sent.set(entry.entryId, now);
       }
-      this.sentTo.set(peer.id, sent);
+      this.sentTo.set(peer.nodeId, sent);
       
       this.stats.gossipsSent++;
       this.stats.entriesForwarded += toSend.length;
@@ -1050,7 +1057,7 @@ export class YurtGossip extends EventEmitter {
   _broadcast(message) {
     const peers = this.mesh?.getPeers?.() || [];
     for (const peer of peers) {
-      this.mesh.send(peer.id, message);
+      this.mesh.sendTo(peer.nodeId, message);
     }
   }
   
@@ -1307,9 +1314,12 @@ export class YurtHub extends EventEmitter {
       return this.options.endpoint;
     }
     
-    // Ask the mesh for our advertised address
-    if (this.mesh?.getAdvertisedAddress) {
-      const addr = this.mesh.getAdvertisedAddress();
+    // Ask the mesh for our advertised address — getAdvertisedEndpoint is
+    // the production method (2026-12-09: getAdvertisedAddress never existed;
+    // the chain silently fell through to the localhost fallback, so remote
+    // peers could discover rooms but never join them).
+    if (this.mesh?.getAdvertisedEndpoint) {
+      const addr = this.mesh.getAdvertisedEndpoint();
       if (addr) return addr;
     }
     

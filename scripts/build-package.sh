@@ -77,6 +77,22 @@ if [ ! -f "$STAGE/vendor/pq-bridge/yakos-pq-bridge-win-x64.exe" ]; then
   done
 fi
 chmod 755 "$STAGE/vendor/pq-bridge"/* 2>/dev/null || true
+
+# yaktls — the uTLS chrome-parrot upstream dialer. Prebuilt like pq-bridge:
+# target hosts may have no Go runtime (shared hosting measured), so the
+# artifact must ride the package. Missing-binary-on-abl caused the
+# 2026-12-08 cloudflare login-loop incident: the systemd unit was correct
+# but the artifact had never been committed to any pipeline — fix at root.
+mkdir -p "$STAGE/vendor/yaktls"
+YAKTLS_STAGED=0
+if [ -f native/yaktls/yaktls ]; then
+  cp native/yaktls/yaktls "$STAGE/vendor/yaktls/yaktls-linux-x64" && YAKTLS_STAGED=1
+elif command -v go >/dev/null 2>&1; then
+  (cd native/yaktls && go build -o "$STAGE/vendor/yaktls/yaktls-linux-x64" .) && YAKTLS_STAGED=1
+fi
+chmod 755 "$STAGE/vendor/yaktls"/* 2>/dev/null || true
+[ "$YAKTLS_STAGED" = 1 ] && echo "   yaktls binary staged" \
+  || echo "warn: no yaktls binary — gate uTLS leg will be absent on install" >&2
 [ "$STAGED_BIN" = 1 ] && echo "   pq-bridge binaries staged: $(ls "$STAGE/vendor/pq-bridge" | tr '\n' ' ')" \
   || echo "warn: no pq-bridge binaries — package relies on external/service bridge" >&2
 

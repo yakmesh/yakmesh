@@ -987,6 +987,15 @@ export class MandalaNetwork {
   }
 
   /**
+   * Public advertised endpoint — upper layers (YURT room entries, KOMM
+   * join records) need the same dialable address the mesh advertises in
+   * its own handshake. Underscore twin stays for internal callers.
+   */
+  getAdvertisedEndpoint() {
+    return this._getAdvertisedEndpoint();
+  }
+
+  /**
    * Stop the mesh server
    */
   async stop() {
