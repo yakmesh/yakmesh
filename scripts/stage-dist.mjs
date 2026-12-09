@@ -45,10 +45,19 @@ for (const f of manifest.files) {
 // Runtime asset dirs: contain unhashed files the node needs (web UI, schemas,
 // docs). Hashed files inside them are already covered by manifest.files; any
 // stray hashed file would be caught by the self-verify below.
-const ASSET_DIRS = ['dashboard', 'public', 'htdocs', 'templates', 'database', 'content', 'embedded-docs', 'models'];
+const ASSET_DIRS = ['dashboard', 'public', 'htdocs', 'templates', 'database', 'content', 'embedded-docs', 'models', 'website/docs', 'website/assets'];
 for (const dir of ASSET_DIRS) {
     const src = join(repo, dir);
     if (existsSync(src)) cpSync(src, join(out, dir), { recursive: true });
+}
+
+// serveDocsFile() reads these paths from disk. They are oracle-invisible but
+// operationally required; silently omitting them makes /docs/ a JSON 404.
+for (const required of ['website/docs/index.html', 'website/assets/silhouettes']) {
+    if (!existsSync(join(out, required))) {
+        console.error(`stage-dist: required docs runtime asset missing: ${required}`);
+        process.exit(1);
+    }
 }
 
 // Oracle-invisible extras: not SOURCE_EXTENSIONS, or in EXCLUDE_FILES/EXCLUDE_DIRS

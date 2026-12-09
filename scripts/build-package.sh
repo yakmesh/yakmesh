@@ -46,6 +46,14 @@ cp -r models "$STAGE/" 2>/dev/null || true
 cp -r public/c2c "$STAGE/" 2>/dev/null || true
 cp -r templates "$STAGE/" 2>/dev/null || true
 
+# Docs are oracle-invisible runtime assets, not part of the committed
+# hashed source surface. `git archive HEAD` cannot see the freshly stamped
+# build:docs output, so replace the archived copies with the current mirror.
+rm -rf "$STAGE/website/docs" "$STAGE/website/assets"
+mkdir -p "$STAGE/website"
+cp -r website/docs "$STAGE/website/docs"
+cp -r website/assets "$STAGE/website/assets"
+
 # Vendor pq-bridge binaries — packaged under vendor/pq-bridge/<platform-arch>
 # so ONE zip serves every target and upgrades deliver bridge updates too.
 # Drop sources, in order: vendor/pq-bridge/ in the working tree (gitignored
@@ -101,8 +109,24 @@ rm -f "$OUT"
 zip -qr "$OUT" . \
   -x '.git*' 'CONFIDENTIAL/*' 'deploy-packages/*' \
      'docs/*' 'website/*' 'copilot-memories/*' 'data/*' 'downloads/*'
+# The broad website/* exclusion keeps promotional pages out of the node
+# package, but the docs runtime lives below it. serveDocsFile() reads these
+# files from disk, so re-add exactly the documentation and asset subtrees.
+zip -qr "$OUT" website/docs website/assets
 # manifest.json is build metadata that must ride the package
 zip -q "$OUT" data/manifest.json
+
+echo "== verifying embedded documentation ships in the zip"
+EXPECTED_DOCS=$(find website/docs -type f | wc -l)
+EXPECTED_ASSETS=$(find website/assets -type f | wc -l)
+ZIP_DOCS=$(unzip -Z1 "$OUT" | awk '/^website\/docs\// && $0 !~ /\/$/{c++} END{print c+0}')
+ZIP_ASSETS=$(unzip -Z1 "$OUT" | awk '/^website\/assets\// && $0 !~ /\/$/{c++} END{print c+0}')
+if [ "$EXPECTED_DOCS" -eq 0 ] || [ "$ZIP_DOCS" -ne "$EXPECTED_DOCS" ] || \
+   [ "$EXPECTED_ASSETS" -eq 0 ] || [ "$ZIP_ASSETS" -ne "$EXPECTED_ASSETS" ]; then
+  echo "FATAL: embedded docs packaging mismatch (docs zip=$ZIP_DOCS expected=$EXPECTED_DOCS; assets zip=$ZIP_ASSETS expected=$EXPECTED_ASSETS)" >&2
+  exit 1
+fi
+echo "OK: embedded docs assets present (docs=$ZIP_DOCS, assets=$ZIP_ASSETS)"
 
 echo "== verifying every manifest file ships in the zip"
 node - "$STAGE" "$OUT" <<'EOF'
