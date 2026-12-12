@@ -463,6 +463,14 @@ export class YakGate {
   }
 
   async _onRequest(req, res) {
+    // Liveness for local probes (yakshield, yakbar): must be synchronous
+    // and dependency-free — a health check that waits behind tunnel work
+    // reads as a dead gate and flaps consumers to direct.
+    if (req.url === '/health') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true,"service":"yakgate"}');
+      return;
+    }
     if (req.url === '/gate/ca') return this._serveCaDecl(res);
     if (req.url.startsWith('/gate/explain')) {
       try {
