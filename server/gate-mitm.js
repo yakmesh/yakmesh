@@ -208,7 +208,12 @@ export class GateMitm {
       // configured (Turnstile's proof channel rides this exact leg),
       // legacy tls.connect otherwise.
       const attach = up => {
-        const drop = () => { try { sock.destroy(); } catch {}; try { up.destroy(); } catch {} };
+        // bound the whole upgrade handshake: an upstream that accepts
+        // TLS but never answers the request would otherwise pin the
+        // client socket forever — same wedge class as the accept stall.
+        const wsT = setTimeout(() => drop(), 15000);
+        if (wsT.unref) wsT.unref();
+        const drop = () => { clearTimeout(wsT); try { sock.destroy(); } catch {}; try { up.destroy(); } catch {} };
         const ready = () => {
           const lines = [`${req.method} ${req.url} HTTP/1.1`];
           for (let i = 0; i < req.rawHeaders.length; i += 2)
@@ -222,6 +227,7 @@ export class GateMitm {
             if (eoh < 0) return;
             up.removeListener('data', onHead);
             if (done) return; done = true;
+            clearTimeout(wsT);
             // pass the upgrade response through verbatim (101 or refusal —
             // honesty beats a hand-built 101 that lies about the outcome)
             sock.write(t.slice(0, eoh + 4));
@@ -346,8 +352,10 @@ export class GateMitm {
    */
   async attach(clientSock, host, port, addrs, fallback) {
     let fell = false;
+    let acceptT = null;
     const fail = (why) => {
       if (fell) return; fell = true;
+      clearTimeout(acceptT);
       // a silent fallback hides real breakage — degrade, but say why
       log.warn('' + host + ' → raw tunnel: ' + (why || '?'));
       try { clientSock.removeAllListeners('error'); } catch {}
@@ -370,12 +378,19 @@ export class GateMitm {
     } catch { fail('tlsserver'); return; }   // broken mint → raw tunnel, never a crash
     srv.on('tlsClientError', e => fail('tlsClient ' + (e && e.message)));
     srv.on('secureConnection', s => {
+      clearTimeout(acceptT);
       s.yakHost = host.toLowerCase(); s.yakPort = port; s.yakAddrs = addrs;
       s.on('error', () => s.destroy());
       (s.alpnProtocol === 'h2' ? this._inner2 : this._inner1)
         .emit('connection', s);
     });
     srv.emit('connection', clientSock);
+    // accept bound: a client that stalls mid-handshake pins the tunnel
+    // forever — the browser request pends with no RES and no retry
+    // (applepay.cdn-apple.com wedged 98s+ this way, 2026-12-13). 10s
+    // without a negotiated connection → degrade to the raw tunnel.
+    acceptT = setTimeout(() => fail('accept-timeout'), 10000);
+    if (acceptT.unref) acceptT.unref();
     clientSock.once('error', e => fail('sock ' + (e && e.message)));
   }
 
@@ -572,9 +587,13 @@ export class GateMitm {
           req.method, host, req.url.slice(0, 120), bodyN, shape, hs);
       });
     }
-    const sess = await this._session(host, port,
-                                     req.socket.yakAddrs || [])
-      .catch(() => null);
+    // session bound: a dial that never settles (pending Promise stuck in
+    // _pend, upstream blackhole) must not pin this request forever — fail
+    // it at 15s so the client sees a terminal answer, not a silent void.
+    const sess = await Promise.race([
+      this._session(host, port, req.socket.yakAddrs || []),
+      new Promise(r => setTimeout(() => r(null), 15000)),
+    ]).catch(() => null);
     if (!sess) { try { res.writeHead(502); res.end(); } catch {} return; }
     // Chrome h2 pseudo-header order — :authority precedes :scheme/:path;
     // insertion order is what hits the wire (akamai h2 fingerprint element).
@@ -591,7 +610,17 @@ export class GateMitm {
     // failure) — repeated requests then return 0 bytes forever. Any
     // stream-level failure destroys the session so the next request
     // re-dials; browsers/curl retry naturally.
-    const up = sess.request(hdrs);
+    // the session can die between cache-hit and request() — a throw here
+    // must still answer the client (an unanswered res is a forever-hang)
+    // and the dead session must leave the map or it re-poisons retries.
+    let up;
+    try { up = sess.request(hdrs); }
+    catch {
+      try { sess.destroy(); } catch {}
+      this._sess.delete(host + ':' + port);
+      try { res.writeHead(502); res.end(); } catch {}
+      return;
+    }
     up.on('error', () => {
       try { if (!sess.destroyed) sess.destroy(); } catch {}
       this._sess.delete(host + ':' + port);
@@ -606,6 +635,9 @@ export class GateMitm {
         try { up.destroy(); } catch {}
         try { if (!sess.destroyed) sess.destroy(); } catch {}
         this._sess.delete(host + ':' + port);
+        // kill the downstream too — up.destroy() only fires 'close', so
+        // res would otherwise stay open and the client still hangs.
+        try { res.destroy(); } catch {}
       }, 12000);
       if (stallT.unref) stallT.unref();
     };
