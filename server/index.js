@@ -7587,11 +7587,15 @@ export class YakmeshNode {
       const outbound = this._drainRelayOutbox(req.params.nodeId);
       const sealTo = req.query.sealTo;
       let messages = outbound;
-      if (typeof sealTo === 'string' && sealTo.length === 2368 && /^[0-9a-f]+$/i.test(sealTo)) {
+      if (outbound.length > 0 && typeof sealTo === 'string' && sealTo.length === 2368 && /^[0-9a-f]+$/i.test(sealTo)) {
         try {
           messages = [bridgeSeal(sealTo, { messages: outbound })];
         } catch (e) {
-          log.warn(`sealTo drain failed for ${peerTag(req.params.nodeId)}: ${e.message}`);
+          // FAIL-CLOSED: a sealed peer's queue must never leave as plaintext —
+          // re-queue and report empty so nothing plaintext reaches the mailbox.
+          log.warn(`sealTo drain failed for ${peerTag(req.params.nodeId)} — re-queued, none sent: ${e.message}`);
+          for (const m of outbound) this._queueRelayMessage(req.params.nodeId, m);
+          messages = [];
         }
       }
       res.json({

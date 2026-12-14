@@ -28,7 +28,7 @@ const KEM_ALG = 'kem768';
 const KEY_SALT = 'yakmesh-bridgebox-v1';
 const NONCE_SIZE = 12;
 const AUTH_TAG_LEN = 16;
-const MAX_PLAINTEXT = 512 * 1024; // 512KB — relay batches are small; bound it
+const MAX_PLAINTEXT = 8 * 1024 * 1024; // 8MB — a full 500-msg gossip outbox must fit
 
 function deriveBoxKey(sharedSecret, kemCtBytes) {
   return createHash('sha3-256')
