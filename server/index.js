@@ -85,7 +85,7 @@ import { ServerAnnexSession, ANNEX_HANDSHAKE_TYPE } from './crypto/annex.js';
 
 // SHERPA - Secure Hidden Endpoint Resolution Path Architecture
 import { SherpaDiscovery, createBeaconMiddleware } from '../mesh/sherpa-discovery.js';
-import { sealBatch as bridgeSeal, openBatch as bridgeOpen, isSealedBox } from '../mesh/bridgebox.js';
+import { sealBatch as bridgeSeal, openBatch as bridgeOpen, isSealedBox, mailboxHandle, MBOX_EPOCH_S } from '../mesh/bridgebox.js';
 
 // Oracle system imports
 import {
@@ -1118,6 +1118,14 @@ export class YakmeshNode {
         this.serverDirectory?.handleHeartbeat(data, origin);
       }
 
+      // Mailbox directory gossip — fresh servers.json copies distributed
+      // through the mesh so directory reads never need host contact.
+      if (topic === 'mbox:directory' && data?.body && typeof data.ts === 'number') {
+        if (!this._dirCache || data.ts > this._dirCache.ts) {
+          this._dirCache = { body: data.body, ts: data.ts };
+        }
+      }
+
       // ── ACT (AGUWA Coordinated Transition) gossip topics ──
 
       // Handle ACT proposal from an upgraded node
@@ -1480,6 +1488,7 @@ export class YakmeshNode {
     this._initStrikeEnforcement();
     this._initDomainConsensus();
     await this._initYakTun();
+    this._initMeshMailboxForward();
     await this._initSeva();
     this._initUpdateTransfer();
     await this._initTernaryHarmonization();
@@ -1570,6 +1579,12 @@ export class YakmeshNode {
           // Also clear any queued messages and cached keys for expired client
           if (this._relayOutbox) this._relayOutbox.delete(clientNodeId);
           if (this.mesh?._relayPeerKeys) this.mesh._relayPeerKeys.delete(clientNodeId);
+          if (this._mailboxKemPubs) this._mailboxKemPubs.delete(clientNodeId);
+          if (this._mailboxHandles) {
+            for (const [h, nid] of this._mailboxHandles) {
+              if (nid === clientNodeId) this._mailboxHandles.delete(h);
+            }
+          }
           log.debug(`Relay client expired: ${peerTag(clientNodeId)}`);
         }
       }
@@ -4338,6 +4353,138 @@ export class YakmeshNode {
         this.yakTun.onReceive(msg, senderNodeId);
       }
     }]);
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // MESH-MEDIATED MAILBOX TRANSPORT
+  // A node with ≥1 live peer routes mailbox/registry HTTPS through the mesh —
+  // the host sees only the forwarder's IP, never the requester's. Requests
+  // ride MAILBOX_REQ to any connected peer; that peer fetches the allowlisted
+  // yakmesh.dev path and answers MAILBOX_RES. This is a strict allowlist —
+  // never an open proxy (an open mesh HTTP relay is an abuse vector).
+  // Zero-peer nodes (true bootstrap) still fetch direct — the one irreducible
+  // contact — then every subsequent mailbox touch is mesh-mediated.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  _initMeshMailboxForward() {
+    if (!this.mesh?.messageHandlers) return;
+    this._mboxHttpPending = new Map();   // reqId → {resolve, timer}
+    this._mboxFwdRate = new Map();       // senderNodeId → [timestamps]
+    this._dirCache = null;               // {body, ts} — gossiped directory copy
+    this.mesh.messageHandlers.set('MAILBOX_REQ', [
+      (msg, ws, from) => { this._serveMailboxReq(msg, from); },
+    ]);
+    this.mesh.messageHandlers.set('MAILBOX_RES', [
+      (msg) => this._recvMailboxRes(msg),
+    ]);
+  }
+
+  /** Strict allowlist — mailbox/directory/beacon reads + mailbox writes only. */
+  _mailboxPathAllowed(path) {
+    if (typeof path !== 'string' || path.length > 512) return false;
+    const u = path.split('?')[0];
+    const allowed = [
+      '/mesh/relay.php', '/mesh/registry.php', '/mesh/servers.json',
+      '/mesh/beacon.php', '/mesh/health.php', '/.well-known/yakmesh/beacon',
+    ];
+    if (!allowed.includes(u)) return false;
+    if (u === '/mesh/relay.php' && /[?&]op=/.test(path)) {
+      const op = new URLSearchParams(path.split('?')[1] || '').get('op');
+      // admin ops carry the bridge secret — it must never ride the mesh
+      if (op !== 'bridgeinfo') return false;
+    }
+    return true;
+  }
+
+  /** Forwarder side: fetch the allowlisted path at yakmesh.dev, respond via mesh. */
+  async _serveMailboxReq(msg, fromNodeId) {
+    const { reqId, method, path, body } = msg || {};
+    if (typeof reqId !== 'string' || reqId.length > 64
+      || (method !== 'GET' && method !== 'POST')
+      || !this._mailboxPathAllowed(path)
+      || (body !== undefined && (typeof body !== 'object' || JSON.stringify(body).length > 10 * 1024 * 1024))) {
+      return; // malformed — drop silently
+    }
+    // ~4 req / 10s per requester — mesh-mediated doesn't mean unbounded
+    const now = Date.now();
+    const hits = (this._mboxFwdRate.get(fromNodeId) || []).filter(t => now - t < 10000);
+    if (hits.length >= 4) return;
+    hits.push(now); this._mboxFwdRate.set(fromNodeId, hits);
+
+    const isDir = method === 'GET'
+      && (path === '/mesh/servers.json' || path === '/mesh/registry.php');
+    let status = 200, out = null;
+    if (isDir && this._dirCache && (now - this._dirCache.ts) < 60_000) {
+      out = this._dirCache.body; // gossiped/cached copy — zero host contact
+    } else {
+      try {
+        const resp = await fetch(`https://yakmesh.dev${path}`, {
+          method,
+          headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(12000),
+        });
+        status = resp.status;
+        out = await resp.json().catch(() => null);
+      } catch (e) {
+        status = 502;
+        out = { error: `mailbox forward failed: ${e.message}` };
+      }
+      if (isDir && status === 200 && out) {
+        this._dirCache = { body: out, ts: now };
+        // gossip-distribute the directory — every meshed node gets a copy
+        this.gossip?.spreadRumor('mbox:directory', { body: out, ts: now });
+      }
+    }
+    this.mesh.sendTo(fromNodeId, { type: 'MAILBOX_RES', reqId, status, body: out });
+  }
+
+  _recvMailboxRes(msg) {
+    const p = this._mboxHttpPending?.get(msg?.reqId);
+    if (!p) return;
+    clearTimeout(p.timer);
+    this._mboxHttpPending.delete(msg.reqId);
+    p.resolve({ status: msg.status || 200, json: msg.body ?? null });
+  }
+
+  /**
+   * Mailbox fetch — mesh-mediated when a peer is connected, direct HTTPS at
+   * true bootstrap (zero peers = the one irreducible host contact). On mesh
+   * timeout, retries one other peer before falling back to direct — and logs
+   * it, since direct means our IP reaches the host (no silent downgrade).
+   */
+  async _mailboxFetch(path, { method = 'POST', body, timeout = 12000 } = {}) {
+    const peers = [...(this.mesh?.peers?.keys() || [])];
+    const direct = async () => {
+      const resp = await fetch(`https://yakmesh.dev${path}`, {
+        method,
+        headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(timeout),
+      });
+      return { status: resp.status, json: await resp.json().catch(() => null), direct: true };
+    };
+    if (peers.length === 0 || !this.mesh?.sendTo) return direct();
+
+    const viaMesh = (target) => new Promise((resolve) => {
+      const reqId = crypto.randomBytes(12).toString('hex');
+      const timer = setTimeout(() => {
+        this._mboxHttpPending.delete(reqId);
+        resolve(null);
+      }, timeout);
+      this._mboxHttpPending.set(reqId, { resolve, timer });
+      this.mesh.sendTo(target, { type: 'MAILBOX_REQ', reqId, method, path, body });
+    });
+
+    const first = peers[Math.floor(Math.random() * peers.length)];
+    let res = await viaMesh(first);
+    if (!res && peers.length > 1) {
+      const second = peers.find(p => p !== first);
+      if (second) res = await viaMesh(second);
+    }
+    if (res) return res;
+    log.warn(`mailbox mesh path unreachable via ${peers.length} peer(s) — direct HTTPS fallback exposes our IP to the host`);
+    return direct();
   }
 
   /**
@@ -7351,6 +7498,30 @@ export class YakmeshNode {
     app.post('/mesh/relay', writeLimiter, (req, res) => {
       // Handle relay registration (action: 'register') through the same endpoint
       // so it works through the PHP bridge which only proxies POST /mesh/relay
+      // Sealed handle-routed request (bridgebox + wormhole handle): the PHP
+      // mailbox stored only {h, kemPublicKey?, sealed} — open the box and let
+      // the inner payload flow through the normal register/batch paths.
+      // The handle binding is recorded on register success below.
+      if (req.body.sealed && req.body.h) {
+        const bridgeIdent = this._loadBridgeIdentity();
+        if (!bridgeIdent?.kemSecretKey) {
+          return res.status(503).json({ error: 'sealed relay not supported (no bridge identity)' });
+        }
+        let inner;
+        try {
+          inner = bridgeOpen(bridgeIdent.kemSecretKey, req.body.sealed);
+        } catch {
+          return res.status(403).json({ error: 'sealed batch open failed' });
+        }
+        delete inner._pad;
+        if (!inner || typeof inner !== 'object') {
+          return res.status(400).json({ error: 'sealed inner payload malformed' });
+        }
+        inner._h = req.body.h;                 // routing handle for binding
+        inner._kemPub = req.body.kemPublicKey; // client's mailbox kem pub
+        req.body = inner;
+      }
+
       if (req.body.action === 'register') {
         const { nodeId, networkName, publicKey, capabilities, signature, timestamp } = req.body;
         if (!nodeId || !networkName) {
@@ -7436,6 +7607,31 @@ export class YakmeshNode {
         // Track relay clients as Map {nodeId → lastSeen} for expiry
         if (!this._relayClients) this._relayClients = new Map();
         this._relayClients.set(nodeId, aguwa.now());
+
+        // Sealed-register handle binding — the mailbox routed this by handle;
+        // recompute it from the claimed fields (wormhole-sealed AVOTH, the
+        // injective pid idiom) and bind handle→nodeId only if it matches.
+        if (req.body._h) {
+          try {
+            const want = mailboxHandle({
+              nodeId,
+              kemPublicKey: req.body._kemPub || '',
+              nonce: req.body.nonce,
+              epoch: req.body.epoch,
+            });
+            if (want === req.body._h) {
+              if (!this._mailboxHandles) this._mailboxHandles = new Map();
+              if (!this._mailboxKemPubs) this._mailboxKemPubs = new Map();
+              this._mailboxHandles.set(req.body._h, nodeId);
+              this._mailboxKemPubs.set(nodeId, req.body._kemPub || null);
+              log.info(`Mailbox handle bound ${req.body._h.slice(0, 14)}… → ${peerTag(nodeId)}`);
+            } else {
+              log.warn(`Mailbox handle mismatch for ${peerTag(nodeId)} — not bound`);
+            }
+          } catch (e) {
+            log.debug(`mailbox handle verify failed: ${e.message}`);
+          }
+        }
 
         log.info(`HTTP relay peer registered (verified): ${peerTag(nodeId)}`);
         log.info(`  ⚠ Relay peers use HTTP polling (30s cadence) — reduced throughput & latency vs WebSocket`);
@@ -7584,7 +7780,10 @@ export class YakmeshNode {
     // ?sealTo=<kem768-pub-hex> wraps the whole drained batch in a bridgebox —
     // the drainer uses it so mailbox out/ queues hold ciphertext only.
     app.get('/mesh/relay/:nodeId', (req, res) => {
-      const outbound = this._drainRelayOutbox(req.params.nodeId);
+      // Param may be a mailbox handle — resolve to nodeId via the binding
+      // recorded at sealed-register time.
+      const targetId = this._mailboxHandles?.get(req.params.nodeId) || req.params.nodeId;
+      const outbound = this._drainRelayOutbox(targetId);
       const sealTo = req.query.sealTo;
       let messages = outbound;
       if (outbound.length > 0 && typeof sealTo === 'string' && sealTo.length === 2368 && /^[0-9a-f]+$/i.test(sealTo)) {
@@ -9421,7 +9620,17 @@ export class YakmeshNode {
    */
   async _registerWithRelay(candidate) {
     const relayUrl = candidate.relayEndpoint;
+    const relayPath = (() => { try { const u = new URL(relayUrl); return u.pathname; } catch { return '/mesh/relay.php'; } })();
     const selfNodeId = this.identity.identity.nodeId;
+
+    // Probe for sealed-mailbox capability FIRST — bridgeinfo is public
+    // (bridge id + pubs only) and lets even the register itself travel sealed.
+    let bridgeInfo = null;
+    try {
+      const bi = await this._mailboxFetch(`${relayPath}?op=bridgeinfo`, { method: 'GET', timeout: 8000 });
+      const j = bi?.json;
+      if (bi?.status === 200 && j?.sealedMailbox && j?.kemPublicKey && j?.nodeId) bridgeInfo = j;
+    } catch { /* not a sealed mailbox — legacy path below */ }
 
     // Register with the relay via same POST /mesh/relay endpoint (action: 'register')
     // This works through the PHP bridge which only proxies POST to /mesh/relay
@@ -9454,17 +9663,38 @@ export class YakmeshNode {
     }));
     regPayload.signature = regSignature;
 
-    const resp = await fetch(relayUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(regPayload),
-      signal: AbortSignal.timeout(10000),
-    });
+    let resp;
+    if (bridgeInfo && this._mailboxKem) {
+      // Sealed-handle register: the mailbox sees {h, kemPublicKey, sealed}
+      // only — handle is wormhole-derived (nodeId‖kemPub‖nonce‖epoch), the
+      // identity binding rides inside the box. Fresh nonce per epoch window.
+      const epoch = Math.floor(aguwa.tick() / MBOX_EPOCH_S);
+      if (!this._mailboxNonce || this._mailboxEpoch !== epoch) {
+        this._mailboxNonce = crypto.randomBytes(16).toString('hex');
+        this._mailboxEpoch = epoch;
+      }
+      const ownKemPub = Buffer.from(this._mailboxKem.publicKey).toString('hex');
+      const h = mailboxHandle({ nodeId: selfNodeId, kemPublicKey: ownKemPub, nonce: this._mailboxNonce, epoch });
+      regPayload.nonce = this._mailboxNonce;
+      regPayload.epoch = epoch;
+      const sealed = bridgeSeal(bridgeInfo.kemPublicKey, regPayload);
+      this._mailboxHandle = h;
+      candidate.mailboxHandle = h;
+      resp = await this._mailboxFetch(relayPath, {
+        method: 'POST',
+        body: { h, kemPublicKey: ownKemPub, sealed },
+      });
+    } else {
+      resp = await this._mailboxFetch(relayPath, {
+        method: 'POST',
+        body: regPayload,
+      });
+    }
 
-    if (!resp.ok) throw new Error(`Relay register HTTP ${resp.status}`);
+    if (!resp || resp.status !== 200) throw new Error(`Relay register HTTP ${resp?.status}`);
 
     // Learn the remote node's actual nodeId from the registration response
-    const regResult = await resp.json();
+    const regResult = resp.json || {};
     if (regResult.nodeId && candidate.nodeId.startsWith('relay-')) {
       candidate.nodeId = regResult.nodeId;
     }
@@ -9531,38 +9761,43 @@ export class YakmeshNode {
     // Send any queued outbound messages and receive inbound
     const outbound = this._drainRelayOutbox(candidate.nodeId);
 
-    // Sealed mailbox: wrap the whole batch in a bridgebox one-shot KEM box —
-    // the PHP mailbox stores only ciphertext; only the bridge secret holder
-    // (a drainer's real node) can open. Signature binds the ciphertext itself.
-    let batchPayload = { messages: outbound, senderNodeId: selfNodeId };
-    if (candidate.sealedMailbox && candidate.bridgeKemPub) {
+    // Sealed mailbox: wrap the whole SIGNED batch in a bridgebox routed by
+    // handle — the PHP mailbox sees {h, sealed} only: no nodeId, no pubkey,
+    // no readable envelope fields. Inner is the classic signed batch, which
+    // the drainer's node verifies after bridgeOpen.
+    let postBody;
+    if (candidate.sealedMailbox && candidate.bridgeKemPub && candidate.mailboxHandle) {
       try {
-        batchPayload = {
-          sealed: bridgeSeal(candidate.bridgeKemPub, { messages: outbound }),
-          senderNodeId: selfNodeId,
+        const innerBatch = { messages: outbound, senderNodeId: selfNodeId };
+        innerBatch.signature = this.identity.sign(JSON.stringify(innerBatch));
+        innerBatch.publicKey = this.identity.identity.publicKey;
+        postBody = {
+          h: candidate.mailboxHandle,
+          sealed: bridgeSeal(candidate.bridgeKemPub, innerBatch),
         };
       } catch (e) {
         log.warn(`bridgebox seal failed for ${peerTag(candidate.nodeId)} — sending unsealed: ${e.message}`);
       }
     }
-
-    // ML-DSA-65 signed batch — relay receiver verifies before processing
-    const batchSignature = this.identity.sign(JSON.stringify(batchPayload));
-
-    const resp = await fetch(relayUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    if (!postBody) {
+      const batchPayload = { messages: outbound, senderNodeId: selfNodeId };
+      postBody = {
         ...batchPayload,
-        signature: batchSignature,
+        signature: this.identity.sign(JSON.stringify(batchPayload)),
         publicKey: this.identity.identity.publicKey,
-      }),
-      signal: AbortSignal.timeout(15000),
+      };
+    }
+
+    const relayPath = (() => { try { const u = new URL(relayUrl); return u.pathname; } catch { return '/mesh/relay.php'; } })();
+    const resp = await this._mailboxFetch(relayPath, {
+      method: 'POST',
+      body: postBody,
+      timeout: 15000,
     });
 
-    if (!resp.ok) throw new Error(`Relay poll HTTP ${resp.status}`);
+    if (!resp || resp.status !== 200) throw new Error(`Relay poll HTTP ${resp?.status}`);
 
-    const data = await resp.json();
+    const data = resp.json || {};
 
     // Learn/refresh remote node's public key from poll response
     // Ensures relay-only peers can verify each other's gossip signatures
