@@ -974,8 +974,32 @@ export class YakTun {
         this.learnRoute(YakTun.vIpFor(fromNodeId), fromNodeId);
         this.learnRoute(YakTun.vIp6For(fromNodeId), fromNodeId);
 
-        // 2. Decapsulate
+        // 1c. Source-vIP anti-spoof — the claimed src must be the SENDER's
+        // own deterministic address OR a service vIP that sender announced
+        // (routes.get(src) === sender — e.g. the mailbox gateway's replies
+        // legitimately carry the service address). Forged src would slip
+        // past per-vIP rate gates and reflect responses to innocent owners.
         const packet = Buffer.from(message.p, 'base64');
+        if (packet.length >= 20) {
+            const ver = packet[0] >> 4;
+            let claimed = null;
+            if (ver === 4) {
+                claimed = `${packet[12]}.${packet[13]}.${packet[14]}.${packet[15]}`;
+            } else if (ver === 6 && packet.length >= 40) {
+                const s = packet.subarray(8, 24);
+                claimed = YakTun._v6Bytes(YakTun.vIp6For(fromNodeId))?.equals(s)
+                    ? YakTun.vIp6For(fromNodeId) : 'forged';
+            }
+            const own = claimed === YakTun.vIpFor(fromNodeId)
+                || claimed === YakTun.vIp6For(fromNodeId);
+            const svc = !own && this.routes.get(claimed) === fromNodeId;
+            if (claimed && !own && !svc) {
+                this.stats.drops++;
+                this.stats.srcSpoofDrops = (this.stats.srcSpoofDrops || 0) + 1;
+                log.warn(`TUN src-spoof drop: ${claimed} ≠ vIpFor(${fromNodeId?.slice(-8)})`);
+                return;
+            }
+        }
 
         // 3. Write to OS TUN handle
         this.injectLocal(packet);
