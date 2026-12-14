@@ -51,6 +51,7 @@
 
 import { randomBytes } from 'crypto';
 import { seedStore } from '../security/prahari.js';
+import { TemporalMeshEncoder, TemporalSlice } from './temporal-encoder.js';
 import { sha3_256 } from '@noble/hashes/sha3.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
@@ -100,6 +101,16 @@ const JHILKE_CONFIG = {
   // Cargo only lands from chirp-verified senders: the dialect IS the auth.
   cargoMaxBytes: 196608,  // 192KB serialized cap — under the ANNEX wire limit
 
+  // TME-sliced oversize cargo — payloads beyond a producer's budget don't
+  // drop; they queue as temporal-hash-chained slices that ride consecutive
+  // chirps (cargo.tme) and reassemble receiver-side into the same
+  // 'cargo:<key>' event. Size stops being a wire constraint.
+  tmeSliceSize: 32768,    // raw bytes per slice
+  tmeSlicesPerChirp: 2,   // slices attached per chirp per peer
+  tmeMaxStreamBytes: 2097152, // 2MB — bounds any single sliced payload
+  tmeRecvMaxStreams: 8,   // in-flight inbound streams cap
+  tmeStreamTtlMs: 15 * 60_000, // partial streams expire
+
   // ACT state machine timing
   actPrepareMinTicks: 3,  // Minimum ticks in PREPARE before advancing to READY
   actSwitchDelayTicks: 2, // Ticks in SWITCH before executing
@@ -134,6 +145,13 @@ export class JhilkeCoordinator extends EventEmitter {
     // one cargo object keyed by name. Receivers get 'cargo:<key>' events
     // only after the sender's chirp verifies — the dialect is the auth.
     this.cargoProducers = new Map();
+
+    // Oversize-cargo slicing — outbound streams queue whole and emit a few
+    // slices per peer per chirp; inbound streams reassemble by seq and
+    // re-emit as ordinary 'cargo:<key>' events (transparent to consumers).
+    this._sliceOut = [];            // [{key, sid, tot, slices, createdAt}]
+    this._slicePeerProg = new Map();// peerId → {sid, next}
+    this._sliceRecv = new Map();    // sid → {key, tot, parts:Map, lastSeen}
 
     // Stats
     this.stats = {
@@ -343,18 +361,113 @@ export class JhilkeCoordinator extends EventEmitter {
 
   /** Build this chirp's cargo for a peer — merged keyed producers. */
   _buildCargo(peerId) {
-    if (this.cargoProducers.size === 0) return null;
+    if (this.cargoProducers.size === 0 && this._sliceOut.length === 0) return null;
     let cargo = null, bytes = 0;
     for (const [key, p] of this.cargoProducers) {
       let v;
       try { v = p.fn(peerId); } catch { continue; }
       if (v == null) continue;
       const size = JSON.stringify(v).length;
-      if (size > p.budgetBytes || bytes + size > JHILKE_CONFIG.cargoMaxBytes) continue;
+      if (size > p.budgetBytes || bytes + size > JHILKE_CONFIG.cargoMaxBytes) {
+        // Oversize doesn't drop — it slices into TME frames and rides
+        // consecutive chirps. Small producers keep flowing meanwhile.
+        this._enqueueTmeStream(key, v);
+        continue;
+      }
       (cargo ??= {})[key] = v;
       bytes += size;
     }
+    // Attach pending slices — bounded share of the frame so small keys
+    // still flow alongside a stream in progress.
+    const tme = this._nextTmeSlices(peerId, JHILKE_CONFIG.cargoMaxBytes - bytes);
+    if (tme?.length) (cargo ??= {}).tme = tme;
     return cargo;
+  }
+
+  /** Queue an oversized cargo value as a TME slice stream. */
+  _enqueueTmeStream(key, v) {
+    const json = JSON.stringify(v);
+    if (json.length > JHILKE_CONFIG.tmeMaxStreamBytes) return;
+    if (this._sliceOut.length >= 8) return; // outbound backpressure bound
+    try {
+      const enc = new TemporalMeshEncoder();
+      const { streamId, slices } = enc.encode(json, { sliceSize: JHILKE_CONFIG.tmeSliceSize });
+      this._sliceOut.push({
+        key, sid: streamId, tot: slices.length, slices, createdAt: Date.now(),
+      });
+    } catch (e) {
+      log.warn('TME cargo slice encode failed', { key, error: e.message });
+    }
+  }
+
+  /** Next few slices for a peer, within remaining frame bytes. Per-peer
+   *  progress resumes mid-stream; a stream retires once every connected
+   *  peer has it whole (or on age/bounds — delivery stays best-effort). */
+  _nextTmeSlices(peerId, roomBytes) {
+    const out = [];
+    const now = Date.now();
+    while (this._sliceOut.length &&
+           (now - this._sliceOut[0].createdAt > JHILKE_CONFIG.tmeStreamTtlMs)) {
+      this._sliceOut.shift();
+    }
+    const stream = this._sliceOut[0];
+    if (!stream || roomBytes <= 0) return out;
+
+    let prog = this._slicePeerProg.get(peerId);
+    if (!prog || prog.sid !== stream.sid) {
+      prog = { sid: stream.sid, next: 0 };
+      this._slicePeerProg.set(peerId, prog);
+    }
+    while (out.length < JHILKE_CONFIG.tmeSlicesPerChirp && prog.next < stream.tot) {
+      const frame = { k: stream.key, tot: stream.tot, s: stream.slices[prog.next] };
+      if (JSON.stringify(frame).length > roomBytes) break;
+      out.push(frame);
+      prog.next++;
+    }
+    // Retire the head stream when every connected peer holds it whole.
+    const peers = this.mesh?.peers ? [...this.mesh.peers.keys()] : [];
+    if (peers.length && peers.every(p => {
+      const q = this._slicePeerProg.get(p);
+      return q?.sid === stream.sid && q.next >= stream.tot;
+    })) {
+      this._sliceOut.shift();
+    }
+    return out;
+  }
+
+  /** Inbound slice frames — validate hash chain, reassemble, re-emit as
+   *  'cargo:<key>' once the stream completes. Partial streams are
+   *  bounded and expire; corrupt slices never reach consumers. */
+  _recvTmeSlices(fromPeerId, frames) {
+    if (!Array.isArray(frames)) return;
+    const now = Date.now();
+    for (const f of frames.slice(0, JHILKE_CONFIG.tmeSlicesPerChirp + 2)) {
+      let slice;
+      try { slice = TemporalSlice.deserialize(f.s); } catch { continue; }
+      if (typeof f.k !== 'string' || typeof f.tot !== 'number' ||
+          f.tot < 1 || f.tot > 256) continue;
+      let st = this._sliceRecv.get(slice.streamId);
+      if (!st) {
+        if (this._sliceRecv.size >= JHILKE_CONFIG.tmeRecvMaxStreams) continue;
+        st = { key: f.k, tot: f.tot, parts: new Map(), lastSeen: now };
+        this._sliceRecv.set(slice.streamId, st);
+      }
+      if (st.key !== f.k || st.tot !== f.tot) continue; // sid reuse/reshape guard
+      st.parts.set(slice.sequenceNumber, slice.data);
+      st.lastSeen = now;
+      if (st.parts.size >= st.tot) {
+        const buf = Buffer.concat(
+          [...Array(st.tot).keys()].map(i => st.parts.get(i) || Buffer.alloc(0)));
+        this._sliceRecv.delete(slice.streamId);
+        let payload;
+        try { payload = JSON.parse(buf.toString('utf8')); } catch { continue; }
+        this.emit(`cargo:${st.key}`, fromPeerId, payload);
+      }
+    }
+    // Expire stale partial streams
+    for (const [sid, st] of this._sliceRecv) {
+      if (now - st.lastSeen > JHILKE_CONFIG.tmeStreamTtlMs) this._sliceRecv.delete(sid);
+    }
   }
 
   /**
@@ -415,7 +528,11 @@ export class JhilkeCoordinator extends EventEmitter {
           this.stats.cargoReceived++;
           this.emit('entropy:cargo', fromPeerId, message.cargo);
           for (const key of Object.keys(message.cargo)) {
-            this.emit(`cargo:${key}`, fromPeerId, message.cargo[key]);
+            if (key === 'tme') {
+              this._recvTmeSlices(fromPeerId, message.cargo.tme);
+            } else {
+              this.emit(`cargo:${key}`, fromPeerId, message.cargo[key]);
+            }
           }
         } else {
           this.stats.cargoDroppedOversize++;

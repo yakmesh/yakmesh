@@ -1373,7 +1373,9 @@ export class YakmeshNode {
     // Verdicts ride gossip — audit labor is witnessed, not self-reported,
     // and fraud evidence spreads with it.
     this.auditDuty.on('verdict', (v) => {
-      this.gossip?.spreadRumor('audit:verdict', v);
+      // Cargo-only: verdicts propagate inside entropy frames. A node can't
+      // observe its own indictment spreading — and failed-chirp peers
+      // can't receive evidence at all (covert by construction, not policy).
       this._evCargoRing?.push({ ...v, id: v.id || `av:${v.epoch ?? 0}:${v.auditId ?? ''}` });
       if (this._evCargoRing && this._evCargoRing.length > 64) this._evCargoRing.shift();
       this._watchJudgment(v); // our own verdict is a witness too
@@ -3454,14 +3456,10 @@ export class YakmeshNode {
       } catch (e) { log.warn('seal verification failed', { epoch: closedEpoch, error: e.message }); }
       const batch = await this.attestationGossip.buildBatch(closedEpoch);
       if (batch) {
-        this.gossip.spreadRumor('claim:attest', batch);
-        // Small batches also ride entropy cargo — covert evidence diffusion
-        // (oversized batches stay rumor-only until TME-sliced cargo lands)
-        if (JSON.stringify(batch).length <= 49152) {
-          this._evCargoRing?.push({ ...batch, id: `att:${closedEpoch}` });
-          if (this._evCargoRing && this._evCargoRing.length > 64) this._evCargoRing.shift();
-        }
-        log.debug('claim attestations gossiped', { epoch: closedEpoch, items: batch.items.length });
+        // Cargo-only propagation — TME slices carry oversized batches.
+        this._evCargoRing?.push({ ...batch, id: `att:${closedEpoch}` });
+        if (this._evCargoRing && this._evCargoRing.length > 64) this._evCargoRing.shift();
+        log.debug('claim attestations published on cover', { epoch: closedEpoch, items: batch.items.length });
       }
       // Hourglass-attest the witnessed claim-set Merkle root — one
       // signature per MANI epoch; a 409 means our witnessed set diverged
@@ -4461,9 +4459,12 @@ export class YakmeshNode {
       // indictment propagating and time evasion. Ring-buffered re-serve
       // gives TTL-depth diffusion; consumers dedup by their own ids.
       this._evCargoRing = [];
+      // Budget gates inline emission only — oversize rides TME slices, so
+      // the ring can hold full-size attestation batches without starving
+      // the frame. 8 newest items per chirp keeps bursts bounded.
       jh.addCargoProducer('ev', () =>
         this._evCargoRing.length ? { items: this._evCargoRing.slice(-8) } : null,
-        { budgetBytes: 49152 });
+        { budgetBytes: 65536 });
       jh.on('cargo:ev', (from, ev) => {
         const items = ev?.items;
         if (!Array.isArray(items)) return;
