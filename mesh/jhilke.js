@@ -96,6 +96,10 @@ const JHILKE_CONFIG = {
   tickTolerance: 1,       // ±1 tick tolerance for chirp verification
   maxDynamicTicks: 5,     // hard cap on drift-widened tolerance — bounds replay window
 
+  // Entropy cargo — mesh traffic riding the entropy cover channel.
+  // Cargo only lands from chirp-verified senders: the dialect IS the auth.
+  cargoMaxBytes: 196608,  // 192KB serialized cap — under the ANNEX wire limit
+
   // ACT state machine timing
   actPrepareMinTicks: 3,  // Minimum ticks in PREPARE before advancing to READY
   actSwitchDelayTicks: 2, // Ticks in SWITCH before executing
@@ -125,6 +129,10 @@ export class JhilkeCoordinator extends EventEmitter {
     // Chirp timer
     this._chirpTimer = null;
 
+    // Entropy cargo provider — setCargoProvider(fn(peerId) => obj|null).
+    // Whatever it returns rides the next chirp to that peer as msg.cargo.
+    this.cargoProvider = null;
+
     // Stats
     this.stats = {
       bootstrapKeysDerived: 0,
@@ -136,6 +144,9 @@ export class JhilkeCoordinator extends EventEmitter {
       sealsVerified: 0,
       sealsFailed: 0,
       sealsUnverified: 0, // peer sent a seal but the bridge was unreachable
+      cargoSent: 0,
+      cargoReceived: 0,
+      cargoDroppedOversize: 0,
     };
 
     log.info('JHILKE coordinator initialized', {
@@ -313,6 +324,16 @@ export class JhilkeCoordinator extends EventEmitter {
   }
 
   /**
+   * Register the entropy-cargo provider. fn(peerId) is consulted once per
+   * chirp per peer; whatever it returns rides that chirp as msg.cargo.
+   * Receivers get 'entropy:cargo' only after the sender's chirp verifies —
+   * cargo is mesh-internal by construction, not just by policy.
+   */
+  setCargoProvider(fn) {
+    this.cargoProvider = (typeof fn === 'function') ? fn : null;
+  }
+
+  /**
    * Handle incoming mesh_entropy message — verify friend-or-foe chirp.
    * Async: when the message carries a jseal, the sealed AVOTH digest is
    * verified through the pq-bridge (one localhost call, 30s cadence).
@@ -359,6 +380,20 @@ export class JhilkeCoordinator extends EventEmitter {
       this.emit('chirp:verified', {
         peerId: fromPeerId, tick: result.tick, offset: result.offset, sealed,
       });
+
+      // Entropy cargo — accepted ONLY here, inside the verified branch.
+      // A failed chirp means the sender isn't speaking our dialect; its
+      // cargo is dropped untouched, so cover traffic can't be poisoned
+      // by outsiders — only a same-build peer can pass cargo, and its
+      // envelope identity is already attested by the chirp itself.
+      if (message.cargo != null) {
+        if (JSON.stringify(message.cargo).length <= JHILKE_CONFIG.cargoMaxBytes) {
+          this.stats.cargoReceived++;
+          this.emit('entropy:cargo', fromPeerId, message.cargo);
+        } else {
+          this.stats.cargoDroppedOversize++;
+        }
+      }
 
       log.trace('JHILKE chirp verified (friend)', {
         peer: fromPeerId.slice(0, 16),
@@ -464,6 +499,16 @@ export class JhilkeCoordinator extends EventEmitter {
       msg.jseal = jseal;                     // Wormhole-sealed chirp digest
       msg.jsealEpoch = jsealEpoch;           // MANI epoch the seal binds to
     }
+
+    // Entropy cargo — mesh traffic rides inside the cover message. To an
+    // observer this is still one periodic mesh_entropy frame; the cargo
+    // is indistinguishable from the entropy/pad fields around it.
+    const cargo = this.cargoProvider?.(peerId);
+    if (cargo) {
+      msg.cargo = cargo;
+      this.stats.cargoSent++;
+    }
+
     this.mesh.sendTo(peerId, msg);
 
     this.stats.chirpsSent++;

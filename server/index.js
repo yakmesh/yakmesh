@@ -4391,12 +4391,22 @@ export class YakmeshNode {
     this._mboxHttpPending = new Map();   // reqId → {resolve, timer}
     this._mboxFwdRate = new Map();       // senderNodeId → [timestamps]
     this._dirCache = null;               // {body, ts} — gossiped directory copy
+    this._dirCargoFrom = new Map();      // peerId → last dir-cargo recv ts
     this.mesh.messageHandlers.set('MAILBOX_REQ', [
       (msg, ws, from) => { this._serveMailboxReq(msg, from); },
     ]);
     this.mesh.messageHandlers.set('MAILBOX_RES', [
       (msg) => this._recvMailboxRes(msg),
     ]);
+
+    // The directory rides JHILKE entropy cargo — the 30s cover channel is
+    // the gossip carrier it was designed to be. Any node holding a fresh
+    // copy re-serves it to every chirp-verified peer, so the directory
+    // diffuses mesh-wide inside entropy frames — no dedicated wire type
+    // for steady state. Cargo lands only from dialect-verified friends,
+    // so outsider poisoning is impossible by construction.
+    this.mesh.jhilke?.setCargoProvider?.((peerId) => this._entropyCargoFor(peerId));
+    this.mesh.jhilke?.on?.('entropy:cargo', (from, cargo) => this._recvEntropyCargo(from, cargo));
 
     // Directory push — a bridge-secret holder fetches servers.json on a
     // cadence and gossips it, so every meshed node (and every local consumer
@@ -4418,6 +4428,27 @@ export class YakmeshNode {
       this._dirPushTimer = setInterval(push, 60_000);
       this._dirPushTimer.unref?.();
       push();
+    }
+  }
+
+  /** Cargo offered to a peer on its next entropy chirp. Fresh directory
+   *  copies only; suppressed ~90s after that peer sent us one — theirs is
+   *  at least as fresh, so echoing back wastes cover bytes. */
+  _entropyCargoFor(peerId) {
+    const now = Date.now();
+    if (!this._dirCache || (now - this._dirCache.ts) > 120_000) return null;
+    if ((now - (this._dirCargoFrom?.get(peerId) || 0)) < 90_000) return null;
+    return { dir: { body: this._dirCache.body, ts: this._dirCache.ts } };
+  }
+
+  /** Shape-checked merge — same trust rules as the mbox:directory rumor. */
+  _recvEntropyCargo(fromPeerId, cargo) {
+    const dir = cargo?.dir;
+    if (dir?.body && typeof dir.ts === 'number' && Array.isArray(dir.body.servers)) {
+      if (!this._dirCache || dir.ts > this._dirCache.ts) {
+        this._dirCache = { body: dir.body, ts: dir.ts };
+      }
+      this._dirCargoFrom?.set(fromPeerId, Date.now());
     }
   }
 
