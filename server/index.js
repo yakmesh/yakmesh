@@ -4465,6 +4465,12 @@ export class YakmeshNode {
       return { status: resp.status, json: await resp.json().catch(() => null), direct: true };
     };
     if (peers.length === 0 || !this.mesh?.sendTo) return direct();
+    // ANNEX wire cap is 256KB — oversized bodies can't ride the mesh
+    const bodySize = body !== undefined ? JSON.stringify(body).length : 0;
+    if (bodySize > 200 * 1024) {
+      log.debug(`mailbox body ${bodySize}B exceeds mesh wire cap — direct HTTPS`);
+      return direct();
+    }
 
     const viaMesh = (target) => new Promise((resolve) => {
       const reqId = crypto.randomBytes(12).toString('hex');
