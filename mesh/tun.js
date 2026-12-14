@@ -292,12 +292,40 @@ export class YakTun {
      * real IP when we share a transport (connected peer); when the announce
      * arrived multi-hop and carries data.tunHost, that is used instead.
      */
+    /**
+     * Assign an additional service address on the TUN iface — gateway
+     * addresses (e.g. the well-known mailbox vIP derived from the bridge
+     * nodeId) land here so packets to them deliver locally. Idempotent.
+     */
+    async assignServiceIp(ip) {
+        if (!this.iface || !ip || typeof ip !== 'string') return false;
+        if (!/^10\.199\.\d{1,3}\.\d{1,3}$/.test(ip)) return false; // mesh-scoped only
+        try {
+            await execAsync(`sudo -n ip addr replace ${ip}/32 dev ${this.iface}`);
+            return true;
+        } catch (e) {
+            log.warn(`service addr ${ip} on ${this.iface} failed: ${e.message}`);
+            return false;
+        }
+    }
+
     handleAnnounce(data, originHost) {
         if (!data?.nodeId || !data?.vIp) return;
         const selfId = this._selfNodeId || this.mesh?.identity?.identity?.nodeId;
         if (data.nodeId === selfId) return; // own announce echoed back via gossip
         this.learnRoute(data.vIp, data.nodeId);
         if (data.vIp6) this.learnRoute(data.vIp6, data.nodeId);
+        // Service routes — well-known vIPs the announcer fronts (e.g. the
+        // mailbox gateway derived from the bridge nodeId). Advisory: a
+        // malicious announce can only blackhole traffic to that vIP, never
+        // read it — payloads remain sealed end to end.
+        if (Array.isArray(data.svc)) {
+            for (const s of data.svc) {
+                if (s?.vIp && /^10\.199\.\d{1,3}\.\d{1,3}$/.test(s.vIp)) {
+                    this.learnRoute(s.vIp, data.nodeId);
+                }
+            }
+        }
         const host = originHost || data.tunHost || null;
         if (host && data.tunPort) {
             this.learnEndpoint(data.nodeId, host, data.tunPort, data.wsPort || 0);

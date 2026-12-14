@@ -4320,10 +4320,26 @@ export class YakmeshNode {
     if (up && this.yakTun.active) {
       log.info(`🌐 YAK-TUN online: ${this.yakTun.virtualIp} / ${this.yakTun.virtualIpv6}`);
 
+      // Mailbox gateway vIP — a drainer (bridge-secret holder) fronts the
+      // well-known service address derived from the bridge nodeId, so any
+      // meshed node can reach the mailbox at http://<vIP>:3080 without the
+      // host ever seeing its IP. Deterministic: every node computes it
+      // locally from 'relay-mailbox-yakmesh-dev'.
+      this._svcRoutes = [];
+      if (this._loadBridgeIdentity()?.kemSecretKey) {
+        const mboxVip = this._bridgeVip = YakTun.vIpFor(
+          this._loadBridgeIdentity().nodeId || 'relay-mailbox-yakmesh-dev');
+        if (await this.yakTun.assignServiceIp(mboxVip)) {
+          this._svcRoutes.push({ vIp: mboxVip, name: 'mailbox' });
+          log.info(`🌐 Mailbox gateway live: http://${mboxVip}:3080 (vIP-fronted, mesh-scoped)`);
+        }
+      }
+
       // Announce our vIP so multi-hop peers can route to us — once now,
       // and on every new peer registration (cheap, idempotent). tunHost +
       // tunPort let multi-hop peers build our real underlay endpoint;
-      // wsPort gives the overlay dial target port.
+      // wsPort gives the overlay dial target port. svc carries service
+      // routes (mailbox gateway) when we front them.
       const advHost = (this.mesh._getAdvertisedEndpoint?.() || '')
         .match(/^wss?:\/\/\[?([^\]:\/]+)/)?.[1] || null;
       const announce = () => this.gossip?.spreadRumor('tun:announce', {
@@ -4333,6 +4349,7 @@ export class YakmeshNode {
         tunHost: advHost,
         tunPort: this.yakTun.udpPort || null,
         wsPort: this.yakTun._selfWsPort,
+        svc: this._svcRoutes.length ? this._svcRoutes : undefined,
       });
       announce();
       this.mesh.on?.('peer-registered', announce);
@@ -4455,6 +4472,22 @@ export class YakmeshNode {
    */
   async _mailboxFetch(path, { method = 'POST', body, timeout = 12000 } = {}) {
     const peers = [...(this.mesh?.peers?.keys() || [])];
+    // Preferred rung: the mailbox gateway vIP — deterministic from the
+    // well-known bridge nodeId, resolved by the kernel through yak0. The
+    // host sees only the fronting drainer; our request is just IP traffic
+    // inside the sealed tunnel.
+    if (this.yakTun?.active) {
+      const gw = YakTun.vIpFor('relay-mailbox-yakmesh-dev');
+      try {
+        const resp = await fetch(`http://${gw}:3080${path}`, {
+          method,
+          headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(6000),
+        });
+        return { status: resp.status, json: await resp.json().catch(() => null), via: 'tun' };
+      } catch { /* gateway unreachable — fall through to mesh path */ }
+    }
     const direct = async () => {
       const resp = await fetch(`https://yakmesh.dev${path}`, {
         method,
@@ -7810,6 +7843,51 @@ export class YakmeshNode {
       });
     });
 
+    // ── Mailbox vIP gateway ─────────────────────────────────────────────────
+    // The bridge-identity holder fronts the yakmesh.dev mailbox AT its
+    // well-known service vIP (vIpFor('relay-mailbox-yakmesh-dev')) on the
+    // tunnel subnet. Meshed nodes hit http://<vIP>:3080/mesh/relay.php — the
+    // path shape is identical to the public host — and this proxy forwards to
+    // the real host. Source IPs on TUN-delivered packets are sender vIPs, so
+    // this is inherently mesh-scoped; the host only ever sees our IP.
+    // Strict allowlist — the same rule as the MAILBOX_REQ mesh path.
+    const mboxProxyGate = (req, res, next) => {
+      const ip = (req.ip || '').replace(/^::ffff:/, '');
+      if (!ip.startsWith('10.199.') && ip !== '127.0.0.1' && ip !== '::1') {
+        return res.status(403).json({ error: 'mesh-scoped endpoint' });
+      }
+      // modest cap — 6 req / 10s per vIP
+      const now = Date.now();
+      const hits = (this._mboxProxyRate?.get(ip) || []).filter(t => now - t < 10000);
+      if (hits.length >= 6) return res.status(429).json({ error: 'rate limited' });
+      hits.push(now);
+      (this._mboxProxyRate ||= new Map()).set(ip, hits);
+      next();
+    };
+    const mboxProxy = async (req, res) => {
+      if (!this._mailboxPathAllowed(req.originalUrl)) {
+        return res.status(403).json({ error: 'path not allowed' });
+      }
+      try {
+        const upstream = await fetch(`https://yakmesh.dev${req.originalUrl}`, {
+          method: req.method === 'GET' || req.method === 'HEAD' ? req.method : 'POST',
+          headers: req.method === 'GET' || req.method === 'HEAD' ? undefined : { 'Content-Type': 'application/json' },
+          body: req.method === 'GET' || req.method === 'HEAD' ? undefined : JSON.stringify(req.body ?? {}),
+          signal: AbortSignal.timeout(12000),
+        });
+        const body = await upstream.json().catch(() => null);
+        res.status(upstream.status).json(body ?? { error: 'empty upstream' });
+      } catch (e) {
+        res.status(502).json({ error: `mailbox gateway upstream failed: ${e.message}` });
+      }
+    };
+    app.all('/mesh/relay.php', mboxProxyGate, mboxProxy);
+    app.all('/mesh/registry.php', mboxProxyGate, mboxProxy);
+    app.all('/mesh/servers.json', mboxProxyGate, mboxProxy);
+    app.all('/mesh/beacon.php', mboxProxyGate, mboxProxy);
+    app.all('/mesh/health.php', mboxProxyGate, mboxProxy);
+    app.all('/.well-known/yakmesh/beacon', mboxProxyGate, mboxProxy);
+
     // Register as an HTTP-relay peer (for nodes that can't do WS)
     // SECURITY: Requires peer auth — prevents phantom peer registration
     app.post('/mesh/relay/register', writeLimiter, requirePeerAuth, (req, res) => {
@@ -9868,6 +9946,7 @@ export class YakmeshNode {
   _loadBridgeIdentity() {
     if (this._bridgeIdentity !== undefined) return this._bridgeIdentity;
     this._bridgeIdentity = null;
+    this._bridgeVip = null;
     const p = process.env.YAKMESH_BRIDGE_IDENTITY;
     if (p) {
       try {
