@@ -85,6 +85,7 @@ import { ServerAnnexSession, ANNEX_HANDSHAKE_TYPE } from './crypto/annex.js';
 
 // SHERPA - Secure Hidden Endpoint Resolution Path Architecture
 import { SherpaDiscovery, createBeaconMiddleware } from '../mesh/sherpa-discovery.js';
+import { sealBatch as bridgeSeal, openBatch as bridgeOpen, isSealedBox } from '../mesh/bridgebox.js';
 
 // Oracle system imports
 import {
@@ -7448,6 +7449,70 @@ export class YakmeshNode {
 
       const { messages, senderNodeId, signature, publicKey } = req.body;
 
+      // Sealed batch (bridgebox): the PHP mailbox stored ciphertext; we hold
+      // the bridge ML-KEM-768 secret (YAKMESH_BRIDGE_IDENTITY) and open it
+      // here. Outer signature binds {sealed, senderNodeId} — same verify path.
+      if (req.body.sealed) {
+        const { sealed } = req.body;
+        if (!senderNodeId || typeof senderNodeId !== 'string') {
+          return res.status(400).json({ error: 'senderNodeId required' });
+        }
+        if (!signature) {
+          return res.status(403).json({ error: 'Signed relay batch required' });
+        }
+        const knownKey = this._resolvePeerPublicKey(senderNodeId);
+        if (!knownKey) {
+          return res.status(403).json({ error: 'Unknown relay peer — register first' });
+        }
+        try {
+          const sigData = JSON.stringify({ sealed, senderNodeId });
+          if (!this.identity.verify(sigData, signature, knownKey)) {
+            return res.status(403).json({ error: 'Invalid sealed batch signature' });
+          }
+        } catch {
+          return res.status(403).json({ error: 'Sealed batch signature verification failed' });
+        }
+
+        const bridgeIdent = this._loadBridgeIdentity();
+        if (!bridgeIdent?.kemSecretKey) {
+          return res.status(503).json({ error: 'sealed relay not supported (no bridge identity)' });
+        }
+        let inner;
+        try {
+          inner = bridgeOpen(bridgeIdent.kemSecretKey, sealed);
+        } catch (e) {
+          return res.status(403).json({ error: 'sealed batch open failed' });
+        }
+        const innerMsgs = Array.isArray(inner?.messages) ? inner.messages : [];
+        if (innerMsgs.length > 50) {
+          return res.status(400).json({ error: 'Max 50 messages per relay batch' });
+        }
+        let accepted = 0;
+        for (const msg of innerMsgs) {
+          if (msg && typeof msg === 'object' && msg.type) {
+            try {
+              this.mesh.emit(msg.type, msg, null, senderNodeId);
+              if (msg.annex && this.mesh.annex) {
+                this.mesh.annex._handleAnnexMessage(msg.annex, senderNodeId).catch(err =>
+                  log.warn('annex: relay message handling failed', { error: err.message }));
+              }
+              accepted++;
+            } catch { /* skip malformed */ }
+          }
+        }
+        if (this._relayClients && this._relayClients.has(senderNodeId)) {
+          this._relayClients.set(senderNodeId, aguwa.now());
+        }
+        const sealedOutbound = this._drainRelayOutbox(senderNodeId);
+        return res.json({
+          accepted,
+          outbound: sealedOutbound,
+          nodeId: this.identity.identity.nodeId,
+          publicKey: this.identity.identity.publicKey,
+          timestamp: aguwa.now(),
+        });
+      }
+
       if (!Array.isArray(messages)) {
         return res.status(400).json({ error: 'messages array required' });
       }
@@ -7516,10 +7581,21 @@ export class YakmeshNode {
     });
 
     // Retrieve pending relay messages for a specific node (pull-based)
+    // ?sealTo=<kem768-pub-hex> wraps the whole drained batch in a bridgebox —
+    // the drainer uses it so mailbox out/ queues hold ciphertext only.
     app.get('/mesh/relay/:nodeId', (req, res) => {
       const outbound = this._drainRelayOutbox(req.params.nodeId);
+      const sealTo = req.query.sealTo;
+      let messages = outbound;
+      if (typeof sealTo === 'string' && sealTo.length === 2368 && /^[0-9a-f]+$/i.test(sealTo)) {
+        try {
+          messages = [bridgeSeal(sealTo, { messages: outbound })];
+        } catch (e) {
+          log.warn(`sealTo drain failed for ${peerTag(req.params.nodeId)}: ${e.message}`);
+        }
+      }
       res.json({
-        messages: outbound,
+        messages,
         nodeId: this.identity.identity.nodeId,
         timestamp: aguwa.now(),
       });
@@ -9353,6 +9429,19 @@ export class YakmeshNode {
       publicKey: this.identity.identity.publicKey,
       timestamp: aguwa.now(),
     };
+    // Mailbox-relay support: a per-boot ML-KEM-768 keypair so sealed mailboxes
+    // can return outbound batches encrypted to us (bridgebox one-shot KEM box).
+    // The secret never leaves this node; the pub rides the signed register.
+    if (!this._mailboxKem) {
+      try {
+        this._mailboxKem = await accel.mlKem768Keygen(crypto.randomBytes(64));
+        regPayload.kemPublicKey = Buffer.from(this._mailboxKem.publicKey).toString('hex');
+      } catch (e) {
+        log.debug(`mailbox kem keygen failed (unsealed relay path): ${e.message}`);
+      }
+    } else {
+      regPayload.kemPublicKey = Buffer.from(this._mailboxKem.publicKey).toString('hex');
+    }
     const regSignature = this.identity.sign(JSON.stringify({
       action: regPayload.action,
       nodeId: regPayload.nodeId,
@@ -9374,6 +9463,18 @@ export class YakmeshNode {
     const regResult = await resp.json();
     if (regResult.nodeId && candidate.nodeId.startsWith('relay-')) {
       candidate.nodeId = regResult.nodeId;
+    }
+
+    // Sealed-mailbox capability advertisement: a mailbox that returns its own
+    // kemPublicKey wants batches sealed to it (bridgebox). PHP never sees
+    // plaintext payloads — only the bridge secret holder can open them.
+    if (regResult.sealedMailbox && regResult.kemPublicKey) {
+      candidate.sealedMailbox = true;
+      candidate.bridgeKemPub = regResult.kemPublicKey;
+      log.info(`Relay peer ${peerTag(candidate.nodeId)} is a sealed mailbox — batches will be KEM-encrypted`);
+    } else {
+      candidate.sealedMailbox = false;
+      candidate.bridgeKemPub = null;
     }
 
     // Store remote node's public key for signature verification (gossip, ANNEX)
@@ -9426,8 +9527,22 @@ export class YakmeshNode {
     // Send any queued outbound messages and receive inbound
     const outbound = this._drainRelayOutbox(candidate.nodeId);
 
+    // Sealed mailbox: wrap the whole batch in a bridgebox one-shot KEM box —
+    // the PHP mailbox stores only ciphertext; only the bridge secret holder
+    // (a drainer's real node) can open. Signature binds the ciphertext itself.
+    let batchPayload = { messages: outbound, senderNodeId: selfNodeId };
+    if (candidate.sealedMailbox && candidate.bridgeKemPub) {
+      try {
+        batchPayload = {
+          sealed: bridgeSeal(candidate.bridgeKemPub, { messages: outbound }),
+          senderNodeId: selfNodeId,
+        };
+      } catch (e) {
+        log.warn(`bridgebox seal failed for ${peerTag(candidate.nodeId)} — sending unsealed: ${e.message}`);
+      }
+    }
+
     // ML-DSA-65 signed batch — relay receiver verifies before processing
-    const batchPayload = { messages: outbound, senderNodeId: selfNodeId };
     const batchSignature = this.identity.sign(JSON.stringify(batchPayload));
 
     const resp = await fetch(relayUrl, {
@@ -9454,7 +9569,30 @@ export class YakmeshNode {
 
     // Process inbound messages from relay
     if (data.outbound && Array.isArray(data.outbound)) {
-      for (const msg of data.outbound) {
+      for (let msg of data.outbound) {
+        // Sealed outbound: bridgebox blob addressed to our mailbox kem key —
+        // unwrap with this node's per-boot secret, then emit the inner batch.
+        if (isSealedBox(msg)) {
+          try {
+            if (!this._mailboxKem) throw new Error('no mailbox kem key (register did not run?)');
+            const inner = bridgeOpen(this._mailboxKem.secretKey, msg);
+            const innerMsgs = inner?.messages || (Array.isArray(inner) ? inner : []);
+            for (const im of innerMsgs) {
+              try {
+                if (im && im.type) {
+                  this.mesh.emit(im.type, im, null, candidate.nodeId);
+                  if (im.annex && this.mesh.annex) {
+                    this.mesh.annex._handleAnnexMessage(im.annex, candidate.nodeId).catch(err =>
+                      log.warn('annex: relay message handling failed', { error: err.message }));
+                  }
+                }
+              } catch (e) { log.debug(`Relay sealed-inner process error: ${e.message}`); }
+            }
+          } catch (e) {
+            log.debug(`Sealed relay outbound open failed: ${e.message}`);
+          }
+          continue;
+        }
         try {
           // Dispatch by msg.type (e.g., 'gossip', 'hello') — not 'message'
           if (msg && msg.type) {
@@ -9475,6 +9613,30 @@ export class YakmeshNode {
   // ═══════════════════════════════════════════════════════════════════════════
   // HTTP Relay Outbox — Store-and-forward messages for HTTP relay peers
   // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Load the mailbox-bridge identity (lazily) — the drainer's ML-KEM-768
+   * secret for opening sealed relay batches. Only drainer nodes set this env;
+   * everyone else just can't decrypt mailbox ciphertext (correct).
+   * Env: YAKMESH_BRIDGE_IDENTITY = path to JSON {kemSecretKey, ...}
+   */
+  _loadBridgeIdentity() {
+    if (this._bridgeIdentity !== undefined) return this._bridgeIdentity;
+    this._bridgeIdentity = null;
+    const p = process.env.YAKMESH_BRIDGE_IDENTITY;
+    if (p) {
+      try {
+        const j = JSON.parse(readFileSync(p, 'utf8'));
+        if (j && j.kemSecretKey) {
+          this._bridgeIdentity = j;
+          log.info(`Bridge identity loaded — sealed-mailbox drainer active (${j.nodeId || 'bridge'})`);
+        }
+      } catch (e) {
+        log.warn(`YAKMESH_BRIDGE_IDENTITY unreadable: ${e.message}`);
+      }
+    }
+    return this._bridgeIdentity;
+  }
 
   /**
    * Queue a message for delivery via HTTP relay to a specific node.
