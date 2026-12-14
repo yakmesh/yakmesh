@@ -6848,13 +6848,28 @@ export class YakmeshNode {
     // local client (chautari, yakbrowse) can resolve a server to a routable
     // tunnel address without implementing the derivation itself.
     app.get('/api/servers', (req, res) => {
-      if (!this.serverDirectory) {
-        return res.json({ servers: [], total: 0, serverTime: Date.now() });
-      }
       const status = req.query.status || null;
       const limit = parseInt(req.query.limit || '100', 10);
-      const directory = this.serverDirectory.getDirectory({ status, limit });
-      const servers = (directory.servers || directory).map((s) => {
+      const directory = this.serverDirectory
+        ? this.serverDirectory.getDirectory({ status, limit })
+        : { servers: [] };
+      let raw = directory.servers || directory || [];
+      // Merge the mesh-distributed registry — temporal servers.json entries
+      // carried by mbox:directory gossip / forwarder cache. chautari, c2c,
+      // pondera and friends consume THIS endpoint, so wiring the registry in
+      // here gives every local client the anonymous-read directory without
+      // a single direct host fetch. Entries are signed beacons — consumers
+      // verify, dupes drop by nodeId, heartbeat entries win on fresher data.
+      if (this._dirCache?.body?.servers && Date.now() - this._dirCache.ts < 180_000) {
+        const seen = new Set(raw.map(s => s.nodeId));
+        for (const e of this._dirCache.body.servers) {
+          if (e?.nodeId && !seen.has(e.nodeId)) {
+            raw = [...raw, { ...e, source: 'registry' }];
+            seen.add(e.nodeId);
+          }
+        }
+      }
+      const servers = raw.map((s) => {
         const h = crypto.createHash('sha3-256').update(String(s.nodeId)).digest();
         const tunnelIp = `10.199.${h[0]}.${h[1]}`;
         return {
@@ -6863,7 +6878,7 @@ export class YakmeshNode {
           url: s.c2cPort ? `http://${tunnelIp}:${s.c2cPort}` : null,
         };
       });
-      res.json({ servers, total: servers.length, stats: this.serverDirectory.getStats(), serverTime: Date.now() });
+      res.json({ servers, total: servers.length, stats: this.serverDirectory?.getStats() || null, serverTime: Date.now() });
     });
 
     // SAMUHA admission-control status — utilization, verdict tallies,

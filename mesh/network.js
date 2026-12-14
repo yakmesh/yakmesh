@@ -1050,6 +1050,44 @@ export class MandalaNetwork {
   /** Set strike registry reference for admission enforcement */
   setStrikeRegistry(registry) { this._strikeRegistry = registry; }
 
+  /**
+   * Self-incriminating duplicate-HELLO accounting. A node that already holds
+   * a live, verified channel and keeps signing new HELLOs is attesting to
+   * excess connections it doesn't need — counted per nodeId; at the threshold
+   * it becomes a witnessed strike. Evidence includes whether the underlay was
+   * provably healthy at the time (TUN freshness is pingable, so "bad link"
+   * excuses are verifiable against measured state).
+   */
+  _noteDuplicateHello(nodeId, msg, ws) {
+    const now = Date.now();
+    this._dupHellos ||= new Map();
+    const arr = (this._dupHellos.get(nodeId) || []).filter(t => now - t < 120_000);
+    arr.push(now);
+    this._dupHellos.set(nodeId, arr);
+    if (arr.length < 4 || !this._strikeRegistry) return;
+    const underlayHealthy = this.yakTun?.underlayUp?.(nodeId) ?? null;
+    try {
+      this._strikeRegistry.issueStrike({
+        nodeId,
+        hardwareFingerprint: msg?.capabilities?.hardwareFingerprint || nodeId,
+        persistentId: msg?.identity?.persistentId || null,
+        reason: 'duplicate_channel_excess',
+        evidence: {
+          duplicatesIn2m: arr.length,
+          srcIp: ws?._clientIp || null,
+          underlayHealthy,
+          note: 'PoP-verified HELLOs over a live channel — signed self-attestation of excess',
+        },
+        attestors: [this.identity?.identity?.nodeId].filter(Boolean),
+      });
+      log.warn('⚖️ strike issued: duplicate_channel_excess — live channel held, signed HELLOs kept arriving', {
+        peer: peerTag(nodeId), count: arr.length, underlayHealthy,
+      });
+    } catch (e) {
+      log.debug('duplicate-hello strike failed', { error: e.message });
+    }
+  }
+
   // ===== Private Methods =====
 
   _setupDefaultHandlers() {
@@ -1191,6 +1229,11 @@ export class MandalaNetwork {
           // Existing connection is still alive — this is a duplicate, not a
           // reconnect. Close the NEW socket to avoid ping-pong overwrites.
           log.info('Duplicate connection from peer — keeping existing WS', { peer: peerTag(nodeId) });
+          // SELF-INCRIMINATING EXCESS — the identity is already PoP-verified,
+          // so this duplicate HELLO is the node's own signed attestation of
+          // channels it doesn't need. Honest nodes hold one link; sustained
+          // duplicates are witnessed mal-behavior, struck mesh-wide.
+          this._noteDuplicateHello(nodeId, msg, ws);
           try { ws.close(1000, 'Duplicate connection'); } catch { }
           return;
         }
