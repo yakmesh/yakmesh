@@ -59,6 +59,7 @@ export function createKommAPI({
   gumbaHub,
   gossip,
   identity,
+  mesh,
   writeLimiter,
   requirePeerAuth,
 }) {
@@ -310,11 +311,19 @@ export function createKommAPI({
     try {
       vaniHub.handleSignal(signal);
       
-      // Forward signal through mesh gossip
-      gossip.spreadRumor('vani:signal', {
-        signal,
-        origin: identity.identity.nodeId,
-      });
+      // Route to signal.toPeer when targeted — call metadata must not
+      // flood the mesh. Broadcast/group signals keep the rumor.
+      if (signal.toPeer && mesh?.sendTo) {
+        mesh.sendTo(signal.toPeer, {
+          type: 'VANI_SIGNAL', signal,
+          origin: identity.identity.nodeId,
+        });
+      } else {
+        gossip.spreadRumor('vani:signal', {
+          signal,
+          origin: identity.identity.nodeId,
+        });
+      }
 
       res.json({ success: true });
     } catch (error) {

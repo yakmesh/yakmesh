@@ -129,9 +129,11 @@ export class JhilkeCoordinator extends EventEmitter {
     // Chirp timer
     this._chirpTimer = null;
 
-    // Entropy cargo provider — setCargoProvider(fn(peerId) => obj|null).
-    // Whatever it returns rides the next chirp to that peer as msg.cargo.
-    this.cargoProvider = null;
+    // Entropy cargo producers — addCargoProducer(key, fn, {budgetBytes}).
+    // Each fn(peerId) is consulted per chirp; non-null results merge into
+    // one cargo object keyed by name. Receivers get 'cargo:<key>' events
+    // only after the sender's chirp verifies — the dialect is the auth.
+    this.cargoProducers = new Map();
 
     // Stats
     this.stats = {
@@ -324,13 +326,35 @@ export class JhilkeCoordinator extends EventEmitter {
   }
 
   /**
-   * Register the entropy-cargo provider. fn(peerId) is consulted once per
-   * chirp per peer; whatever it returns rides that chirp as msg.cargo.
-   * Receivers get 'entropy:cargo' only after the sender's chirp verifies —
-   * cargo is mesh-internal by construction, not just by policy.
+   * Register a cargo producer. fn(peerId) is consulted once per chirp per
+   * peer; a non-null result merges into that chirp's cargo under `key`,
+   * dropped if it exceeds budgetBytes serialized. Receivers get
+   * 'entropy:cargo' (raw) and 'cargo:<key>' (per-key) only after the
+   * sender's chirp verifies — cargo is mesh-internal by construction.
    */
-  setCargoProvider(fn) {
-    this.cargoProvider = (typeof fn === 'function') ? fn : null;
+  addCargoProducer(key, fn, { budgetBytes = 65536 } = {}) {
+    if (typeof key !== 'string' || !key || typeof fn !== 'function') return;
+    this.cargoProducers.set(key, { fn, budgetBytes });
+  }
+
+  removeCargoProducer(key) {
+    this.cargoProducers.delete(key);
+  }
+
+  /** Build this chirp's cargo for a peer — merged keyed producers. */
+  _buildCargo(peerId) {
+    if (this.cargoProducers.size === 0) return null;
+    let cargo = null, bytes = 0;
+    for (const [key, p] of this.cargoProducers) {
+      let v;
+      try { v = p.fn(peerId); } catch { continue; }
+      if (v == null) continue;
+      const size = JSON.stringify(v).length;
+      if (size > p.budgetBytes || bytes + size > JHILKE_CONFIG.cargoMaxBytes) continue;
+      (cargo ??= {})[key] = v;
+      bytes += size;
+    }
+    return cargo;
   }
 
   /**
@@ -390,6 +414,9 @@ export class JhilkeCoordinator extends EventEmitter {
         if (JSON.stringify(message.cargo).length <= JHILKE_CONFIG.cargoMaxBytes) {
           this.stats.cargoReceived++;
           this.emit('entropy:cargo', fromPeerId, message.cargo);
+          for (const key of Object.keys(message.cargo)) {
+            this.emit(`cargo:${key}`, fromPeerId, message.cargo[key]);
+          }
         } else {
           this.stats.cargoDroppedOversize++;
         }
@@ -503,7 +530,7 @@ export class JhilkeCoordinator extends EventEmitter {
     // Entropy cargo — mesh traffic rides inside the cover message. To an
     // observer this is still one periodic mesh_entropy frame; the cargo
     // is indistinguishable from the entropy/pad fields around it.
-    const cargo = this.cargoProvider?.(peerId);
+    const cargo = this._buildCargo(peerId);
     if (cargo) {
       msg.cargo = cargo;
       this.stats.cargoSent++;

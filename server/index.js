@@ -1374,6 +1374,8 @@ export class YakmeshNode {
     // and fraud evidence spreads with it.
     this.auditDuty.on('verdict', (v) => {
       this.gossip?.spreadRumor('audit:verdict', v);
+      this._evCargoRing?.push({ ...v, id: v.id || `av:${v.epoch ?? 0}:${v.auditId ?? ''}` });
+      if (this._evCargoRing && this._evCargoRing.length > 64) this._evCargoRing.shift();
       this._watchJudgment(v); // our own verdict is a witness too
     });
     this.auditDuty.on('auditWithheld', (ev) =>
@@ -3116,7 +3118,7 @@ export class YakmeshNode {
         stratum: heartbeat.stratum,
       }));
 
-      this.gossip.spreadRumor('time:heartbeat', heartbeat);
+      this._thbCargoHB = heartbeat; // rides the next entropy chirp to every peer
     };
 
     // First heartbeat after a short delay (let relay connect)
@@ -3453,6 +3455,12 @@ export class YakmeshNode {
       const batch = await this.attestationGossip.buildBatch(closedEpoch);
       if (batch) {
         this.gossip.spreadRumor('claim:attest', batch);
+        // Small batches also ride entropy cargo — covert evidence diffusion
+        // (oversized batches stay rumor-only until TME-sliced cargo lands)
+        if (JSON.stringify(batch).length <= 49152) {
+          this._evCargoRing?.push({ ...batch, id: `att:${closedEpoch}` });
+          if (this._evCargoRing && this._evCargoRing.length > 64) this._evCargoRing.shift();
+        }
         log.debug('claim attestations gossiped', { epoch: closedEpoch, items: batch.items.length });
       }
       // Hourglass-attest the witnessed claim-set Merkle root — one
@@ -3662,11 +3670,20 @@ export class YakmeshNode {
     this.vaniHub = new VaniHub({
       localPeerId: this.identity.identity.nodeId,
       onSignal: (signal) => {
-        // Forward WebRTC signals through mesh gossip
-        this.gossip.spreadRumor('vani:signal', {
-          signal,
-          origin: this.identity.identity.nodeId,
-        });
+        // Route to signal.toPeer when the signal names its target — call
+        // metadata (SDP, ICE) is point-to-point by nature and must not
+        // flood the mesh. Broadcast/group signals keep the rumor.
+        if (signal.toPeer) {
+          this.mesh?.sendTo(signal.toPeer, {
+            type: 'VANI_SIGNAL', signal,
+            origin: this.identity.identity.nodeId,
+          });
+        } else {
+          this.gossip.spreadRumor('vani:signal', {
+            signal,
+            origin: this.identity.identity.nodeId,
+          });
+        }
       },
     });
     log.debug('   VANI: Voice/video signaling hub ready');
@@ -4398,6 +4415,13 @@ export class YakmeshNode {
     this.mesh.messageHandlers.set('MAILBOX_RES', [
       (msg) => this._recvMailboxRes(msg),
     ]);
+    // VANI_SIGNAL — routed WebRTC signaling. Targeted signals (SDP offers,
+    // ICE candidates) name their peer via signal.toPeer and now travel
+    // point-to-point instead of leaking to a TTL-5 rumor flood. Broadcast
+    // /group-call signals (toPeer null) keep the 'vani:signal' rumor.
+    this.mesh.messageHandlers.set('VANI_SIGNAL', [
+      (msg) => { if (msg?.signal) this.vaniHub?.handleSignal?.(msg.signal); },
+    ]);
 
     // The directory rides JHILKE entropy cargo — the 30s cover channel is
     // the gossip carrier it was designed to be. Any node holding a fresh
@@ -4405,8 +4429,59 @@ export class YakmeshNode {
     // diffuses mesh-wide inside entropy frames — no dedicated wire type
     // for steady state. Cargo lands only from dialect-verified friends,
     // so outsider poisoning is impossible by construction.
-    this.mesh.jhilke?.setCargoProvider?.((peerId) => this._entropyCargoFor(peerId));
-    this.mesh.jhilke?.on?.('entropy:cargo', (from, cargo) => this._recvEntropyCargo(from, cargo));
+    const jh = this.mesh.jhilke;
+    if (jh) {
+      jh.addCargoProducer('dir', (peerId) => this._entropyCargoFor(peerId), { budgetBytes: 131072 });
+      jh.on('cargo:dir', (from, v) => this._recvEntropyCargo(from, { dir: v }));
+
+      // time:heartbeat on cover — 30s broadcast = exact chirp cadence. The
+      // rumor stays silent now; clock sync diffuses inside entropy frames.
+      // Each node re-serves the freshest heartbeat it has seen (own or
+      // forwarded), so the mesh gets TTL-depth through cover alone.
+      jh.addCargoProducer('thb', () => this._thbCargoHB ?? null, { budgetBytes: 4096 });
+      jh.on('cargo:thb', (from, hb) => {
+        if (hb && typeof hb === 'object') {
+          this._thbSeen ??= new Map();
+          const id = hb.nodeId + ':' + hb.timestamp;
+          if (!this._thbSeen.has(id)) {
+            this._thbSeen.set(id, Date.now());
+            if (this._thbSeen.size > 200) this._thbSeen.delete(this._thbSeen.keys().next().value);
+            // Fresher-than-what-we-serve updates the re-serve source, so
+            // heartbeats diffuse hop-by-hop through the cover channel.
+            if (!this._thbCargoHB || hb.timestamp > this._thbCargoHB.timestamp) {
+              this._thbCargoHB = hb;
+            }
+            this._handleTimeHeartbeat?.(hb, from);
+          }
+        }
+      });
+
+      // Moderation evidence on cover — audit verdicts + claim attestations
+      // ride entropy frames so an accused node cannot observe its own
+      // indictment propagating and time evasion. Ring-buffered re-serve
+      // gives TTL-depth diffusion; consumers dedup by their own ids.
+      this._evCargoRing = [];
+      jh.addCargoProducer('ev', () =>
+        this._evCargoRing.length ? { items: this._evCargoRing.slice(-8) } : null,
+        { budgetBytes: 49152 });
+      jh.on('cargo:ev', (from, ev) => {
+        const items = ev?.items;
+        if (!Array.isArray(items)) return;
+        for (const item of items.slice(-8)) {
+          const id = item?.id || JSON.stringify(item).slice(0, 200);
+          if (!id || this._evCargoRing.some(r => r.id === id)) continue;
+          this._evCargoRing.push({ ...item, id });
+          if (this._evCargoRing.length > 64) this._evCargoRing.shift();
+          // Feed the same consumers the rumor path feeds — cargo is a
+          // second channel into existing ingestion, not a parallel store.
+          if (item.type === 'audit:verdict') {
+            if (this.auditDuty?.recordVerdict(item)) this._watchJudgment(item);
+          } else if (item.items && item.epoch != null) {
+            this.attestationGossip?.receive(item, from);
+          }
+        }
+      });
+    }
 
     // Directory push — a bridge-secret holder fetches servers.json on a
     // cadence and gossips it, so every meshed node (and every local consumer
@@ -4438,7 +4513,7 @@ export class YakmeshNode {
     const now = Date.now();
     if (!this._dirCache || (now - this._dirCache.ts) > 120_000) return null;
     if ((now - (this._dirCargoFrom?.get(peerId) || 0)) < 90_000) return null;
-    return { dir: { body: this._dirCache.body, ts: this._dirCache.ts } };
+    return { body: this._dirCache.body, ts: this._dirCache.ts };
   }
 
   /** Shape-checked merge — same trust rules as the mbox:directory rumor. */
@@ -6621,6 +6696,7 @@ export class YakmeshNode {
         gumbaHub: this.gumbaHub,
         gossip: this.gossip,
         identity: this.identity,
+        mesh: this.mesh,
         writeLimiter,
         requirePeerAuth,
       });
