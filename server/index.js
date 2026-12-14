@@ -4397,6 +4397,28 @@ export class YakmeshNode {
     this.mesh.messageHandlers.set('MAILBOX_RES', [
       (msg) => this._recvMailboxRes(msg),
     ]);
+
+    // Directory push — a bridge-secret holder fetches servers.json on a
+    // cadence and gossips it, so every meshed node (and every local consumer
+    // of /api/servers) holds the live directory with zero host contact.
+    // Temporal by design: entries are announcements of now, not records.
+    if (this._loadBridgeIdentity()?.kemSecretKey) {
+      const push = async () => {
+        try {
+          const resp = await fetch('https://yakmesh.dev/mesh/servers.json',
+            { signal: AbortSignal.timeout(10000) });
+          if (!resp.ok) return;
+          const body = await resp.json().catch(() => null);
+          if (body?.servers && Array.isArray(body.servers)) {
+            this._dirCache = { body, ts: Date.now() };
+            this.gossip?.spreadRumor('mbox:directory', { body, ts: Date.now() });
+          }
+        } catch (e) { log.debug(`directory push failed: ${e.message}`); }
+      };
+      this._dirPushTimer = setInterval(push, 60_000);
+      this._dirPushTimer.unref?.();
+      push();
+    }
   }
 
   /** Strict allowlist — mailbox/directory/beacon reads + mailbox writes only. */
