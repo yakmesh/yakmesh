@@ -218,6 +218,7 @@
     "webserver",
     "knowledge-base.js",
     "yakmesh.config.example.js",
+    "vendor/pq-bridge",
     "yakos-pq-bridge*",
     "yakos-keystore*",
     "!**/tests/**",
